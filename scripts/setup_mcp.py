@@ -70,9 +70,9 @@ def merge_config(config_path: Path, python_exe: Path) -> None:
 
 
 def install_skills(target_dir: Path) -> list[str]:
-    """Copy router and all core skill directories into a client's skills directory."""
+    """Copy all skill directories from skills/ into a client's skills directory."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    skill_sources = [ROOT / "router" / "analyst-router"] + sorted(
+    skill_sources = sorted(
         p for p in (ROOT / "skills").iterdir() if p.is_dir() and (p / "SKILL.md").exists()
     )
     installed: list[str] = []
