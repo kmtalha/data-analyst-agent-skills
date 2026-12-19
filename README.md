@@ -6,17 +6,31 @@ It combines a **1 Router + 5 Core Skills + 1 Lean MCP Server** architecture with
 
 ---
 
-## Quick Setup (1-Command MCP & Skills Setup)
+## 1-Line Install (Works From Anywhere)
 
-```bash
-# Google Antigravity (default) — registers MCP server + installs all 6 skills
-python scripts/setup_mcp.py --install-skills
+Paste one line into your terminal to download the repo, create `.venv`, register the `analyst-tools` MCP server, and install all 6 skills globally:
 
-# Claude Desktop, Cursor, or all installed clients
-python scripts/setup_mcp.py --client claude --install-skills
-python scripts/setup_mcp.py --client cursor --install-skills
-python scripts/setup_mcp.py --client all --install-skills
+### Windows (PowerShell)
+```powershell
+irm https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.ps1 | iex
 ```
+
+### macOS / Linux
+```bash
+curl -fsSL https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.sh | bash
+```
+
+**Install for Claude Desktop, Cursor, or all clients:**
+```powershell
+# Windows (PowerShell)
+$env:ANALYST_CLIENT="all"; irm https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.ps1 | iex
+```
+```bash
+# macOS / Linux
+curl -fsSL https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.sh | bash -s -- --client all
+```
+
+*(Already cloned locally? Run `python scripts/setup_mcp.py --install-skills` from inside the repository folder.)*
 
 ---
 

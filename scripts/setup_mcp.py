@@ -27,15 +27,17 @@ def get_venv_python() -> Path:
 def get_client_config_paths() -> dict[str, Path]:
     home = Path.home()
     appdata = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))
-    if platform.system() == "Windows":
-        return {
-            "antigravity": home / ".gemini" / "antigravity" / "mcp_config.json",
-            "claude": appdata / "Claude" / "claude_desktop_config.json",
-            "cursor": home / ".cursor" / "mcp.json",
-        }
+    system = platform.system()
+    if system == "Windows":
+        claude_cfg = appdata / "Claude" / "claude_desktop_config.json"
+    elif system == "Darwin":
+        claude_cfg = home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    else:
+        claude_cfg = home / ".config" / "Claude" / "claude_desktop_config.json"
+
     return {
-        "antigravity": home / ".gemini" / "antigravity" / "mcp_config.json",
-        "claude": home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json",
+        "antigravity": home / ".gemini" / "config" / "mcp_config.json",
+        "claude": claude_cfg,
         "cursor": home / ".cursor" / "mcp.json",
     }
 
@@ -43,7 +45,7 @@ def get_client_config_paths() -> dict[str, Path]:
 def get_client_skills_dirs() -> dict[str, Path]:
     home = Path.home()
     return {
-        "antigravity": home / ".gemini" / "antigravity" / "skills",
+        "antigravity": home / ".gemini" / "config" / "skills",
         "claude": home / ".claude" / "skills",
         "cursor": home / ".cursor" / "skills",
     }
