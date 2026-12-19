@@ -82,3 +82,4 @@ curl -fsSL https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/m
 | `mask_pii_csv` | Pandas + Salted SHA-256 | Preserves leading zeros, auto-detects & hashes PII columns, blocks in-place overwrites |
 | `run_readonly_sql` | DuckDB (Strict Allowlist) | Executes single-statement read-only SQL while blocking mutations, file writes & injections |
 | `audit_report_numbers` | Pure Python Stdlib | Verifies numbers (sign & rounding aware) against `03_eda_summary.json` and scans for PII leaks |
+| `generate_powerbi_project` | TMDL + PBIR Generator | Builds a real double-clickable Power BI Desktop Project (`.pbip`) with M query, `DimDate`, DAX & visuals |

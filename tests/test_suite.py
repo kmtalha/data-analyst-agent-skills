@@ -211,6 +211,68 @@ class TestReportAuditorAndPiiScanner:
         assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
+class TestPowerBiPbipGenerator:
+    def test_generates_valid_tmdl_and_pbir_project(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        out_dir = tmp_path / "powerbi"
+        res = generate_pbip_project(
+            csv_path=str(SAMPLE_CSV),
+            output_dir=str(out_dir),
+            project_name="Sales_Dashboard",
+            table_name="FactSales",
+        )
+        assert res["status"] == "success"
+        pbip_file = Path(res["pbip_file"])
+        assert pbip_file.exists()
+        assert json.loads(pbip_file.read_text(encoding="utf-8"))["artifacts"][0]["report"]["path"] == "Sales_Dashboard.Report"
+
+        # Semantic model TMDL checks
+        sm = out_dir / "Sales_Dashboard.SemanticModel"
+        assert json.loads((sm / "definition.pbism").read_text(encoding="utf-8"))["version"] == "4.0"
+        assert (sm / "definition" / "database.tmdl").exists()
+        assert (sm / "definition" / "model.tmdl").exists()
+        assert (sm / "definition" / "relationships.tmdl").exists()
+        assert (sm / "definition" / "tables" / "DimDate.tmdl").exists()
+
+        fact_tmdl = (sm / "definition" / "tables" / "FactSales.tmdl").read_text(encoding="utf-8")
+        assert "\tpartition FactSales = m" in fact_tmdl
+        assert "Csv.Document(File.Contents(" in fact_tmdl
+        assert "DIVIDE(" in fact_tmdl
+
+        # Report PBIR checks
+        rep = out_dir / "Sales_Dashboard.Report"
+        pbir = json.loads((rep / "definition.pbir").read_text(encoding="utf-8"))
+        assert pbir["version"] == "4.0"
+        assert pbir["datasetReference"]["byPath"]["path"] == "../Sales_Dashboard.SemanticModel"
+        assert (rep / "definition" / "report.json").exists()
+        assert (rep / "definition" / "pages" / "pages.json").exists()
+        assert (rep / "definition" / "pages" / "ExecutiveOverview" / "page.json").exists()
+
+        visuals = list((rep / "definition" / "pages" / "ExecutiveOverview" / "visuals").rglob("visual.json"))
+        assert len(visuals) >= 5  # KPI cards + trend line + bar chart + slicer
+        assert (out_dir / "HOW_TO_OPEN_IN_POWER_BI.md").exists()
+
+    def test_cli_generate_pbip_exit_code(self, tmp_path: Path) -> None:
+        out_dir = tmp_path / "cli_pbi"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts" / "generate_pbip.py"),
+                "--csv",
+                str(SAMPLE_CSV),
+                "--output",
+                str(out_dir),
+                "--name",
+                "CLI_Dashboard",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert (out_dir / "CLI_Dashboard.pbip").exists()
+
+
 class TestSkillValidation:
     def test_validate_skills_cli_passes(self) -> None:
         proc = subprocess.run(

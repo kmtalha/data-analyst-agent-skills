@@ -7,7 +7,8 @@
 - Always use `NULLIF(denominator, 0)` to prevent division-by-zero errors.
 - Prefer explicit column names over `SELECT *`.
 
-## 2. Power BI Modeling & DAX Standards
+## 2. Power BI Modeling, `.pbip` & DAX Standards
+- **Real Deliverable Format:** `.pbix` is a proprietary binary, so always deliver an official Microsoft **Power BI Project (`.pbip` + TMDL + PBIR)** via `generate_powerbi_project` / `scripts/generate_pbip.py` that opens directly in Power BI Desktop (never substitute an `.html` page when Power BI is requested).
 - **Schema:** Always recommend a **Star Schema** (Fact tables in the center; Dimension tables like `DimDate`, `DimCustomer`, `DimProduct` with 1-to-Many single-direction relationships).
 - **Safe Division:** Always use `DIVIDE(Numerator, Denominator, 0)` instead of `/`.
 - **Variables:** Use `VAR ... RETURN` for readability and performance.

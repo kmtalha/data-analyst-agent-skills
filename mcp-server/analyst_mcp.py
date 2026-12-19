@@ -1,17 +1,18 @@
 """
 Data Analyst Agent Skills — Local MCP Server (stdio).
-Provides 4 zero-API-key, deterministic tools powered by analyst_core.py:
+Provides 5 zero-API-key, deterministic tools powered by analyst_core.py & pbip_builder.py:
   1. profile_dataset (Single-pass DuckDB SUMMARIZE + Excel .xlsx profiling)
   2. mask_pii_csv (Auto-detect & salted SHA-256 hash PII columns)
   3. run_readonly_sql (Strictly allowlisted single-statement read-only SQL via DuckDB)
   4. audit_report_numbers (Sign/rounding-aware numeric cross-check + PII leak scan)
+  5. generate_powerbi_project (Builds a real Power BI Desktop .pbip + TMDL + PBIR project)
 """
 import json
 import sys
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
-# Ensure sibling analyst_core.py is importable regardless of working directory
+# Ensure sibling modules are importable regardless of working directory
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from analyst_core import (  # noqa: E402
@@ -20,6 +21,7 @@ from analyst_core import (  # noqa: E402
     profile_dataset_file,
     run_readonly_sql_query,
 )
+from pbip_builder import generate_pbip_project  # noqa: E402
 
 mcp = FastMCP("analyst-tools")
 
@@ -61,6 +63,23 @@ def audit_report_numbers(
         report_md_path=report_md_path,
         summary_json_path=summary_json_path,
         check_pii=check_pii,
+    )
+    return json.dumps(result, indent=2)
+
+
+@mcp.tool()
+def generate_powerbi_project(
+    csv_path: str,
+    output_dir: str = "analysis/powerbi",
+    project_name: str = "Executive_Dashboard",
+    table_name: str = "FactData",
+) -> str:
+    """Generate a working Power BI Desktop Project (.pbip + TMDL semantic model + PBIR visuals) from a cleaned CSV file."""
+    result = generate_pbip_project(
+        csv_path=csv_path,
+        output_dir=output_dir,
+        project_name=project_name,
+        table_name=table_name,
     )
     return json.dumps(result, indent=2)
 

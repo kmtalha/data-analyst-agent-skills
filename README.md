@@ -12,8 +12,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Skills-6%20Modular%20Agents-22D3EE.svg" alt="6 Modular Agent Skills" />
-  <img src="https://img.shields.io/badge/MCP%20Tools-4%20Local%20Tools-6366F1.svg" alt="4 Local MCP Tools" />
-  <img src="https://img.shields.io/badge/Tests-28%20Passing-10B981.svg" alt="28 Passing Tests" />
+  <img src="https://img.shields.io/badge/MCP%20Tools-5%20Local%20Tools-6366F1.svg" alt="5 Local MCP Tools" />
+  <img src="https://img.shields.io/badge/Tests-30%20Passing-10B981.svg" alt="30 Passing Tests" />
 </p>
 
 Turn any AI coding agent into a **deterministic, zero-hallucination senior data analyst** — profile CSV, Parquet, JSON, and multi-sheet Excel (`.xlsx`) datasets via single-pass **DuckDB `SUMMARIZE`**, automatically **salted SHA-256 mask PII** before reading rows, enforce a **Semantic Layer (`metrics.yaml`)** and **3 Human-in-the-Loop (HITL) Gates**, run code-verified **Descriptive / Diagnostic / Inferential / Predictive** analytics, generate **high-DPI charts, formula-driven Excel workbooks, read-only SQL, and Power BI Star Schema + DAX + Mobile Layouts**, deliver **Dual Output (Zero-Code Executive Report + Reproducible Technical Pack)**, and cross-check every reported number & scan for raw PII leaks through an independent **Critic / Auditor Agent**.
@@ -91,7 +91,7 @@ Generic single-prompt AI data analysis silently invents rounded math, leaks cust
 | **PII & Data Privacy** | Prints raw customer emails, phone numbers & NIDs | Auto-detects named & unnamed leading-zero PII columns and applies **salted SHA-256 masking** before inspection |
 | **SQL Safety** | Can accidentally run `DELETE`, `DROP`, or `COPY TO` | Strict **allowlist, single-statement read-only SQL** guard blocks all mutations, file writes & multi-statement injection |
 | **KPI Consistency** | Reinvents "Net Revenue" differently each prompt | Single source of truth via **Semantic Layer (`metrics.yaml`)** + **Blackboard State (`./analysis/state/*.json`)** |
-| **Excel & Power BI** | Generic advice or broken formulas | Multi-sheet `.xlsx` profiling & formula-driven workbooks + **Star Schema, DAX (`DIVIDE`/`VAR`), M-Query & Mobile Layout** |
+| **Excel & Power BI** | Generic advice or substitutes an `.html` mockup | Multi-sheet `.xlsx` workbooks + **real Power BI Desktop Projects (`.pbip` + TMDL + PBIR)** with Star Schema, DAX (`DIVIDE`/`VAR`), M-Query & Mobile Layout |
 | **Quality Assurance** | Agent grades its own report | Independent **Critic/Auditor Agent** cross-checks signs, rounding & raw PII leaks with a **Circuit Breaker (max 2 retries)** |
 | **Stakeholder Delivery** | Mixes code snippets into business summaries | **Dual Output**: zero-code `EXECUTIVE_REPORT.md` for management + reproducible `./technical_pack/` for dev/BI teams |
 
@@ -157,14 +157,18 @@ Every skill lives in [`skills/`](skills/) with progressive-disclosure YAML front
 
 ## Built-In Local MCP Server & Python Automation Toolkit
 
-All 4 deterministic tools run locally with **zero external API keys** via [`mcp-server/analyst_mcp.py`](mcp-server/analyst_mcp.py) and shared engine [`mcp-server/analyst_core.py`](mcp-server/analyst_core.py):
+All 5 deterministic tools run locally with **zero external API keys** via [`mcp-server/analyst_mcp.py`](mcp-server/analyst_mcp.py), [`mcp-server/analyst_core.py`](mcp-server/analyst_core.py), and [`mcp-server/pbip_builder.py`](mcp-server/pbip_builder.py):
 
 1. **`profile_dataset`** — Single-pass **DuckDB `SUMMARIZE`** profiler for CSV, Parquet, and JSON (returns row count, null %, distinct count, `min`, `max`, `avg`, `std`, and quartiles) plus multi-sheet **Excel (`.xlsx` / `.xls`)** profiling.
 2. **`mask_pii_csv`** — Reads CSVs as strings so leading-zero phone numbers/NIDs are preserved, auto-detects PII by header name and regex content, applies **salted SHA-256** (`MASKED_<hash>`), and refuses destructive in-place overwrites by default.
 3. **`run_readonly_sql`** — Strict allowlist (`SELECT`, `WITH`, `EXPLAIN`, `DESCRIBE`, `SHOW`, `SUMMARIZE`), single-statement DuckDB execution that blocks `DROP`, `DELETE`, `UPDATE`, `COPY`, `ATTACH`, `PRAGMA`, `INSTALL`, and `;` injection.
-4. **`audit_report_numbers` / `scripts/audit_report.py`** — Sign- and rounding-aware numeric verifier (handles `24.6789` → `24.7%`, `1.25M`, catches flipped signs like `-15.2%` vs. `+15.2%` and wrong single-digit `%`) plus automated raw email/phone/SSN leak scanning with redacted output:
+4. **`audit_report_numbers` / `scripts/audit_report.py`** — Sign- and rounding-aware numeric verifier (handles `24.6789` → `24.7%`, `1.25M`, catches flipped signs like `-15.2%` vs. `+15.2%` and wrong single-digit `%`) plus automated raw email/phone/SSN leak scanning with redacted output.
+5. **`generate_powerbi_project` / `scripts/generate_pbip.py`** — Generates a real, double-clickable **Power BI Desktop Project (`.pbip` + TMDL + PBIR)** directly from any cleaned CSV (auto-builds `FactData` + Power Query `Csv.Document`, `DimDate` + relationship, production DAX measures, KPI cards, trend line chart, clustered bar chart, and interactive slicer):
 
 ```bash
+# Generate a working Power BI Desktop Project (.pbip) from a cleaned CSV
+python scripts/generate_pbip.py --csv sample_data/sample_sales.csv --output analysis/powerbi --name Sales_Dashboard
+
 # Audit an Executive Report against verified EDA state
 python scripts/audit_report.py analysis/EXECUTIVE_REPORT.md --summary analysis/state/03_eda_summary.json
 
@@ -229,17 +233,19 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 │       └── tests/golden_eval.md         # 5 benchmark evaluation scenarios
 ├── mcp-server/
 │   ├── analyst_core.py                  # Shared deterministic engine (SQL guard, profiler, PII, audit)
-│   ├── analyst_mcp.py                   # Local stdio FastMCP server (4 tools)
+│   ├── pbip_builder.py                  # Deterministic Power BI Project (.pbip + TMDL + PBIR) generator
+│   ├── analyst_mcp.py                   # Local stdio FastMCP server (5 tools)
 │   ├── mcp_config.example.json          # Example MCP client configuration
 │   └── requirements.txt                 # Full MCP, DuckDB, stats, viz & test dependencies
 ├── scripts/
 │   ├── setup_mcp.py                     # 1-command .venv + MCP + skills installer
 │   ├── validate_skills.py               # SKILL.md YAML frontmatter & config validator
-│   └── audit_report.py                  # CLI numeric verifier & PII leak scanner
+│   ├── audit_report.py                  # CLI numeric verifier & PII leak scanner
+│   └── generate_pbip.py                 # CLI Power BI Desktop (.pbip) generator
 ├── sample_data/
 │   └── sample_sales.csv                 # 200-row synthetic e-commerce dataset with PII & edge cases
 ├── tests/
-│   └── test_suite.py                    # 28 automated pytest unit tests
+│   └── test_suite.py                    # 30 automated pytest unit tests
 ├── install.ps1                          # 1-line Windows PowerShell remote installer
 ├── install.sh                           # 1-line macOS / Linux Bash remote installer
 ├── SKILLS_CATALOG.md                    # Visual catalog & quick-start guide

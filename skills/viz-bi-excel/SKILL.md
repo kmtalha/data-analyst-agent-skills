@@ -1,6 +1,6 @@
 ---
 name: viz-bi-excel
-description: Visualization and BI skill for generating high-DPI charts, formatted Excel workbooks, read-only SQL scripts, and Power BI Star Schema, DAX, Power Query (M), and Mobile Layout guides.
+description: Visualization and BI skill for generating high-DPI charts, formatted Excel workbooks, read-only SQL scripts, and working Power BI Desktop projects (.pbip + TMDL + PBIR) with Star Schema, DAX, Power Query (M), and Mobile Layout guides.
 ---
 
 # Visualization & BI Agent
@@ -9,14 +9,18 @@ Transform verified findings from `./analysis/state/03_eda_summary.json` into vis
 
 ## Workflow
 1. **Charts (Always):**
-   - Generate clean, high-DPI charts (`matplotlib` / `seaborn` / `plotly`) saved in `./analysis/charts/`.
+   - Generate clean, high-DPI charts (`matplotlib` / `seaborn`) saved in `./analysis/charts/`.
    - Include clear titles, axis labels, units, and cap categorical axes at 8–10 items (group long tail into `"Other"`).
 2. **Conditional Technical Pack (`./technical_pack/`):**
    - **Always include:** Reproducible Python scripts and Read-only SQL queries (following `references/sql_dax_rules.md`).
    - **PySpark:** Generate ONLY when big-data scale is requested.
-   - **Excel (`.xlsx`):** When requested, generate a formatted multi-tab workbook with Excel formulas (`SUMIFS`, `AVERAGE`, summary tabs) using `openpyxl`.
-   - **Power BI:** When requested, generate Star Schema relationships, Power Query (M) steps, production DAX measures (`DIVIDE`, `VAR ... RETURN`), and a Mobile Layout guide.
-3. **[HITL Gate 3 — Live Write Approval]:** Ask user approval **before** overwriting an existing local `.xlsx` file or pushing model changes via a connected Power BI MCP.
+   - **Excel (`.xlsx`):** When requested, generate a formatted multi-tab workbook with live Excel formulas (`SUMIFS`, `AVERAGE`, summary tabs) using `openpyxl`.
+   - **Power BI (MANDATORY `.pbip` Deliverable — NEVER substitute `.html`):**
+     - When Power BI is requested, **do NOT** replace it with an HTML dashboard.
+     - Always generate a real, double-clickable **Power BI Desktop Project (`.pbip` + TMDL + PBIR)** in `./analysis/powerbi/` by calling the MCP tool `generate_powerbi_project` (or running `python scripts/generate_pbip.py --csv ./analysis/cleaned_data.csv --output ./analysis/powerbi --name <ProjectName>`).
+     - Also save Star Schema notes, Power Query (M) steps, production DAX measures (`DIVIDE`, `VAR ... RETURN`), and a Mobile Layout guide in `./technical_pack/powerbi/`.
+     - Only generate an `.html` interactive dashboard if the user explicitly asks for a browser/HTML dashboard.
+3. **[HITL Gate 3 — Live Write Approval]:** Ask user approval **before** overwriting an existing local `.xlsx`/`.pbip` file or pushing live model changes via a connected Power BI Modeling MCP.
 
 ## Handoff
 Pass control to `executive-reporting`.

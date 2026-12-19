@@ -17,13 +17,15 @@
 - `skills/analysis-auditor/SKILL.md`: Independent Critic Agent verifying reported numbers & PII leaks via `scripts/audit_report.py`, enforcing Circuit Breaker (max 2 retries), generating `./analysis/AUDIT_LOG.md`, with benchmark suite `skills/analysis-auditor/tests/golden_eval.md`.
 
 ## Local MCP Server (`mcp-server/`)
-- `mcp-server/analyst_mcp.py`: Stdio FastMCP server exposing `profile_dataset`, `mask_pii_csv`, `run_readonly_sql`, and `audit_report_numbers`.
+- `mcp-server/analyst_mcp.py`: Stdio FastMCP server exposing `profile_dataset`, `mask_pii_csv`, `run_readonly_sql`, `audit_report_numbers`, and `generate_powerbi_project`.
 - `mcp-server/analyst_core.py`: Shared deterministic core (single-pass DuckDB `SUMMARIZE` + multi-sheet Excel profiling, leading-zero-safe salted SHA-256 PII masking, strict allowlist read-only SQL validation, sign/rounding-aware numeric auditor + PII leak scanner).
+- `mcp-server/pbip_builder.py`: Deterministic Power BI Desktop Project (`.pbip` + TMDL + PBIR) generator with Power Query M, `DimDate`, DAX measures, KPI cards, charts & slicers.
 
 ## CLI Utilities, Sample Data & Tests
 - `scripts/setup_mcp.py`: 1-command `.venv`, MCP config registration, and global skill installation (`--install-skills`).
 - `scripts/validate_skills.py`: Validates YAML frontmatter across all `SKILL.md` files and `.agents/skills.json`.
 - `scripts/audit_report.py`: CLI verifier for `EXECUTIVE_REPORT.md` vs. `03_eda_summary.json` + PII leak scan.
+- `scripts/generate_pbip.py`: CLI generator for working Power BI Desktop `.pbip` projects from cleaned CSVs.
 - `sample_data/sample_sales.csv`: 200-row synthetic e-commerce dataset with PII, leading-zero phones, excluded order statuses, nulls, and duplicates.
 - `tests/test_suite.py`: Automated pytest suite covering SQL guardrails, profiling, PII masking, auditing, and skill validation.
 
