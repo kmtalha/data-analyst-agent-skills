@@ -126,7 +126,7 @@ Every skill lives in [`skills/`](skills/) with progressive-disclosure YAML front
 |---|---|---|
 | **Router** | [`analyst-router`](skills/analyst-router/SKILL.md) | Detects English/Bangla/Banglish, switches Fast Mode vs. Full Mode, loads `metrics.yaml`, enforces Blackboard State schemas, asks 3–4 smart analyst questions, and runs **HITL Gate 1** |
 | **Core 1** | [`data-prep-etl`](skills/data-prep-etl/SKILL.md) | Automatic salted PII masking, DuckDB/Excel quality auditing, reproducible cleaning (`clean_data.py`), Semantic Layer ([`metrics.yaml`](skills/data-prep-etl/references/metrics.yaml)), and **HITL Gate 2** |
-| **Core 2** | [`eda-stats-modeling`](skills/eda-stats-modeling/SKILL.md) | Descriptive, Diagnostic, Inferential (A/B, T-test, Chi-square, ANOVA via SciPy/Statsmodels), and Predictive (Scikit-Learn) analysis written to `03_eda_summary.json` |
+| **Core 2** | [`eda-stats-modeling`](skills/eda-stats-modeling/SKILL.md) | Statistician-grade Descriptive, Diagnostic, Inferential (non-parametric, 95% CIs, HC3 confounding, right-censoring) & Predictive (temporal split, PR-AUC, permutation importance) via [`stats_rigor_checklist.md`](skills/eda-stats-modeling/references/stats_rigor_checklist.md) |
 | **Core 3** | [`viz-bi-excel`](skills/viz-bi-excel/SKILL.md) | High-DPI charts, formula-driven Excel (`.xlsx`), Read-only SQL, Power BI Star Schema, DAX, Power Query (M), Mobile Layout ([`sql_dax_rules.md`](skills/viz-bi-excel/references/sql_dax_rules.md)), and **HITL Gate 3** |
 | **Core 4** | [`executive-reporting`](skills/executive-reporting/SKILL.md) | Dual Output: Zero-code `EXECUTIVE_REPORT.md` for management/clients + reproducible `./technical_pack/README.md` for dev & BI teams |
 | **Core 5** | [`analysis-auditor`](skills/analysis-auditor/SKILL.md) | Independent Critic Agent that cross-checks every number & scans for PII leaks via `audit_report.py` (Circuit Breaker: max 2 retries), generates `AUDIT_LOG.md`, and ships [`golden_eval.md`](skills/analysis-auditor/tests/golden_eval.md) |
@@ -224,8 +224,9 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 │   │   ├── SKILL.md
 │   │   ├── scripts/data_tools.py        # Bundled standalone profiler, PII masker & read-only SQL CLI
 │   │   └── references/metrics.yaml      # Customizable KPI & business-rule dictionary
-│   ├── eda-stats-modeling/              # Layer 2: Descriptive, Diagnostic, Inferential & Predictive
-│   │   └── SKILL.md
+│   ├── eda-stats-modeling/              # Layer 2: Statistician-grade EDA, HC3 confounding & temporal ML
+│   │   ├── SKILL.md
+│   │   └── references/stats_rigor_checklist.md  # 6-layer statistical & ML rigor checklist
 │   ├── viz-bi-excel/                    # Layer 2: Editorial charts, Excel .xlsx, SQL & SaaS Power BI .pbip
 │   │   ├── SKILL.md
 │   │   ├── scripts/generate_pbip.py     # Blueprint-driven Power BI (.pbip + Combo/Scatter/Treemap/Matrix)

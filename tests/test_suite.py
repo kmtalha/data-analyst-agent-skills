@@ -477,6 +477,7 @@ class TestSkillValidation:
         assert (target / "analyst-router" / "references" / "state_schemas.md").exists()
         assert (target / "data-prep-etl" / "references" / "metrics.yaml").exists()
         assert (target / "data-prep-etl" / "scripts" / "data_tools.py").exists()
+        assert (target / "eda-stats-modeling" / "references" / "stats_rigor_checklist.md").exists()
         assert (target / "viz-bi-excel" / "scripts" / "generate_pbip.py").exists()
         assert (target / "viz-bi-excel" / "scripts" / "canvas_designer.py").exists()
         assert (target / "viz-bi-excel" / "references" / "visual_design_guide.md").exists()
