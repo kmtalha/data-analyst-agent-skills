@@ -73,13 +73,23 @@ def generate_powerbi_project(
     output_dir: str = "analysis/powerbi",
     project_name: str = "Executive_Dashboard",
     table_name: str = "FactData",
+    company: str = "",
+    title: str = "",
+    subtitle: str = "Commercial Performance, Category Mix & Trend Intelligence",
+    palette: str = "corporate",
+    report_format: str = "legacy",
 ) -> str:
-    """Generate a working Power BI Desktop Project (.pbip + TMDL semantic model + PBIR visuals) from a cleaned CSV file."""
+    """Generate a polished Power BI Desktop Project (.pbip + TMDL + custom executive theme) from a cleaned CSV file."""
     result = generate_pbip_project(
         csv_path=csv_path,
         output_dir=output_dir,
         project_name=project_name,
         table_name=table_name,
+        company=company,
+        title=title,
+        subtitle=subtitle,
+        palette=palette,
+        report_format=report_format,
     )
     return json.dumps(result, indent=2)
 

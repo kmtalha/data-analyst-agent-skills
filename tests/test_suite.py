@@ -212,7 +212,7 @@ class TestReportAuditorAndPiiScanner:
 
 
 class TestPowerBiPbipGenerator:
-    def test_generates_valid_tmdl_and_pbir_project(self, tmp_path: Path) -> None:
+    def test_generates_branded_legacy_pbip_and_multiyear_dimdate(self, tmp_path: Path) -> None:
         from pbip_builder import generate_pbip_project  # noqa: E402
 
         out_dir = tmp_path / "powerbi"
@@ -221,37 +221,106 @@ class TestPowerBiPbipGenerator:
             output_dir=str(out_dir),
             project_name="Sales_Dashboard",
             table_name="FactSales",
+            company="Olist",
+            subtitle="Revenue, Delivery & Category Intelligence",
+            palette="ecommerce",
         )
         assert res["status"] == "success"
+        assert res["format"] == "legacy"
+        assert res["palette"] == "ecommerce"
+        assert "Olist" in res["title"]
+        assert res["pages"] == ["Executive Overview", "Deep-Dive Breakdown"]
+
         pbip_file = Path(res["pbip_file"])
         assert pbip_file.exists()
         assert json.loads(pbip_file.read_text(encoding="utf-8"))["artifacts"][0]["report"]["path"] == "Sales_Dashboard.Report"
 
-        # Semantic model TMDL checks
+        # Semantic model TMDL checks (including multi-year YearMonthSort fix!)
         sm = out_dir / "Sales_Dashboard.SemanticModel"
         assert json.loads((sm / "definition.pbism").read_text(encoding="utf-8"))["version"] == "4.0"
         assert (sm / "definition" / "database.tmdl").exists()
         assert (sm / "definition" / "model.tmdl").exists()
         assert (sm / "definition" / "relationships.tmdl").exists()
-        assert (sm / "definition" / "tables" / "DimDate.tmdl").exists()
+
+        dim_date = (sm / "definition" / "tables" / "DimDate.tmdl").read_text(encoding="utf-8")
+        assert "YearMonthSort" in dim_date
+        assert "YEAR([Date]) * 100 + MONTH([Date])" in dim_date
+        assert "\tsortByColumn: YearMonthSort" in dim_date
+        assert "sortByColumn: MonthNumber" not in dim_date
 
         fact_tmdl = (sm / "definition" / "tables" / "FactSales.tmdl").read_text(encoding="utf-8")
         assert "\tpartition FactSales = m" in fact_tmdl
         assert "Csv.Document(File.Contents(" in fact_tmdl
         assert "DIVIDE(" in fact_tmdl
 
-        # Report PBIR checks
+        # PBIR-Legacy report.json + RegisteredResources custom theme checks
         rep = out_dir / "Sales_Dashboard.Report"
         pbir = json.loads((rep / "definition.pbir").read_text(encoding="utf-8"))
-        assert pbir["version"] == "4.0"
+        assert pbir["version"] == "1.0"
         assert pbir["datasetReference"]["byPath"]["path"] == "../Sales_Dashboard.SemanticModel"
-        assert (rep / "definition" / "report.json").exists()
-        assert (rep / "definition" / "pages" / "pages.json").exists()
-        assert (rep / "definition" / "pages" / "ExecutiveOverview" / "page.json").exists()
 
-        visuals = list((rep / "definition" / "pages" / "ExecutiveOverview" / "visuals").rglob("visual.json"))
-        assert len(visuals) >= 5  # KPI cards + trend line + bar chart + slicer
+        theme_path = rep / "StaticResources" / "RegisteredResources" / "ExecutiveTheme.json"
+        assert theme_path.exists()
+        theme_data = json.loads(theme_path.read_text(encoding="utf-8"))
+        assert theme_data["dataColors"][0] == "#EA580C"
+
+        report_json = json.loads((rep / "report.json").read_text(encoding="utf-8"))
+        assert len(report_json["sections"]) == 2
+        p1_containers = report_json["sections"][0]["visualContainers"]
+        assert len(p1_containers) >= 8  # header + accent + KPI cards/accents + charts + slicer
+        # Verify descending sort (Direction: 2) on ranked bar chart & header branding
+        parsed_configs = [json.loads(vc["config"]) for vc in p1_containers]
+        bar_cfg = next(c for c in parsed_configs if c["singleVisual"]["visualType"] == "clusteredBarChart")
+        assert bar_cfg["singleVisual"]["prototypeQuery"]["OrderBy"][0]["Direction"] == 2
+        header_cfg = next(c for c in parsed_configs if c["name"].startswith("header_banner"))
+        assert "Olist" in json.dumps(header_cfg)
         assert (out_dir / "HOW_TO_OPEN_IN_POWER_BI.md").exists()
+
+    def test_kpi_priority_excludes_pct_and_ratio_from_sum_and_cost(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        csv_path = tmp_path / "olist_like.csv"
+        pd.DataFrame(
+            {
+                "order_date": ["2017-01-15", "2018-01-20", "2018-06-10"],
+                "category": ["electronics", "health_beauty", "watches"],
+                "freight_ratio_pct": [12.5, 8.3, 15.1],
+                "late_delivery_rate": [0.08, 0.05, 0.11],
+                "review_score": [4.5, 4.8, 3.9],
+                "net_revenue": [1200.0, 850.0, 2100.0],
+                "freight_value": [120.0, 60.0, 240.0],
+            }
+        ).to_csv(csv_path, index=False)
+
+        out_dir = tmp_path / "pbi_olist"
+        res = generate_pbip_project(str(csv_path), str(out_dir), project_name="Olist_BI", table_name="FactOrders")
+        assert res["status"] == "success"
+        # Tier 0 net_revenue MUST beat alphabetical freight_ratio_pct!
+        assert res["measures"][0] == "Total Net Revenue"
+
+        fact_tmdl = (out_dir / "Olist_BI.SemanticModel" / "definition" / "tables" / "FactOrders.tmdl").read_text(
+            encoding="utf-8"
+        )
+        assert "SUM(FactOrders[freight_ratio_pct])" not in fact_tmdl
+        assert "SUM(FactOrders[late_delivery_rate])" not in fact_tmdl
+        assert "SUM(FactOrders[freight_value])" in fact_tmdl
+        assert "AVERAGE(FactOrders[review_score])" in fact_tmdl
+
+    def test_optional_pbir_format_flag_works(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        out_dir = tmp_path / "powerbi_pbir"
+        res = generate_pbip_project(
+            csv_path=str(SAMPLE_CSV),
+            output_dir=str(out_dir),
+            project_name="Modern_PBIR",
+            report_format="pbir",
+        )
+        assert res["status"] == "success"
+        assert res["format"] == "pbir"
+        rep = out_dir / "Modern_PBIR.Report"
+        assert json.loads((rep / "definition.pbir").read_text(encoding="utf-8"))["version"] == "4.0"
+        assert (rep / "definition" / "pages" / "ExecutiveOverview" / "page.json").exists()
 
     def test_cli_generate_pbip_exit_code(self, tmp_path: Path) -> None:
         out_dir = tmp_path / "cli_pbi"
@@ -265,12 +334,17 @@ class TestPowerBiPbipGenerator:
                 str(out_dir),
                 "--name",
                 "CLI_Dashboard",
+                "--company",
+                "Acme Retail",
+                "--palette",
+                "fintech",
             ],
             capture_output=True,
             text=True,
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert (out_dir / "CLI_Dashboard.pbip").exists()
+        assert (out_dir / "CLI_Dashboard.Report" / "report.json").exists()
 
 
 class TestSkillValidation:
