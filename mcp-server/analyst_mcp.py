@@ -1,0 +1,69 @@
+"""
+Data Analyst Agent Skills — Local MCP Server (stdio).
+Provides 4 zero-API-key, deterministic tools powered by analyst_core.py:
+  1. profile_dataset (Single-pass DuckDB SUMMARIZE + Excel .xlsx profiling)
+  2. mask_pii_csv (Auto-detect & salted SHA-256 hash PII columns)
+  3. run_readonly_sql (Strictly allowlisted single-statement read-only SQL via DuckDB)
+  4. audit_report_numbers (Sign/rounding-aware numeric cross-check + PII leak scan)
+"""
+import json
+import sys
+from pathlib import Path
+from mcp.server.fastmcp import FastMCP
+
+# Ensure sibling analyst_core.py is importable regardless of working directory
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from analyst_core import (  # noqa: E402
+    audit_report,
+    mask_pii_csv_file,
+    profile_dataset_file,
+    run_readonly_sql_query,
+)
+
+mcp = FastMCP("analyst-tools")
+
+
+@mcp.tool()
+def profile_dataset(file_path: str, output_json: str = "", sheet_name: str = "") -> str:
+    """Profile a local CSV, Parquet, JSON, or Excel (.xlsx/.xls) file and return schema, row count, null %, distinct counts, and summary stats."""
+    result = profile_dataset_file(file_path=file_path, output_json=output_json, sheet_name=sheet_name)
+    return json.dumps(result, indent=2, default=str)
+
+
+@mcp.tool()
+def mask_pii_csv(input_csv: str, output_csv: str, salt: str = "", allow_overwrite: bool = False) -> str:
+    """Auto-detect and salted SHA-256 mask PII columns (email, phone, NID, SSN, name, DOB, account numbers) in a CSV file."""
+    result = mask_pii_csv_file(
+        input_csv=input_csv,
+        output_csv=output_csv,
+        salt=salt,
+        allow_overwrite=allow_overwrite,
+    )
+    return json.dumps(result, indent=2)
+
+
+@mcp.tool()
+def run_readonly_sql(query: str, max_rows: int = 100) -> str:
+    """Execute a strictly read-only, single-statement SQL query (SELECT / WITH / EXPLAIN / DESCRIBE / SHOW / SUMMARIZE) via DuckDB."""
+    result = run_readonly_sql_query(query=query, max_rows=max_rows)
+    return json.dumps(result, default=str, indent=2)
+
+
+@mcp.tool()
+def audit_report_numbers(
+    report_md_path: str,
+    summary_json_path: str,
+    check_pii: bool = True,
+) -> str:
+    """Cross-check numeric values in an Executive Report against verified numbers in 03_eda_summary.json and scan for raw PII leaks."""
+    result = audit_report(
+        report_md_path=report_md_path,
+        summary_json_path=summary_json_path,
+        check_pii=check_pii,
+    )
+    return json.dumps(result, indent=2)
+
+
+if __name__ == "__main__":
+    mcp.run()

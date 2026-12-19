@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "analyst-tools": {
+      "command": "/ABSOLUTE/PATH/TO/.venv/Scripts/python.exe",
+      "args": [
+        "/ABSOLUTE/PATH/TO/mcp-server/analyst_mcp.py"
+      ]
+    }
+  }
+}
