@@ -1,0 +1,29 @@
+version: 1.0
+description: "Semantic Layer / Metric Dictionary — Single source of truth for KPI formulas and business rules."
+
+business_rules:
+  exclude_order_statuses: ["Cancelled", "Test", "Fraud"]
+  default_timezone: "Asia/Dhaka"
+  currency: "BDT"
+  null_handling: "Never silently drop rows; log all exclusions in ./analysis/state/02_clean_log.json."
+
+metrics:
+  net_revenue:
+    formula: "SUM(gross_amount - COALESCE(discount, 0) - COALESCE(refund_amount, 0))"
+    filter: "order_status = 'Completed'"
+    unit: "BDT"
+    description: "Total completed revenue after discounts and refunds."
+
+  gross_margin_pct:
+    formula: "(SUM(net_revenue) - SUM(cogs)) / NULLIF(SUM(net_revenue), 0) * 100"
+    unit: "%"
+    description: "Percentage of net revenue retained after Cost of Goods Sold."
+
+  active_customer:
+    definition: "COUNT(DISTINCT customer_id) with at least 1 completed order in the last 30 days."
+    unit: "customers"
+
+  average_order_value:
+    formula: "SUM(net_revenue) / NULLIF(COUNT(DISTINCT order_id), 0)"
+    unit: "BDT"
+    description: "Average net revenue per completed order."

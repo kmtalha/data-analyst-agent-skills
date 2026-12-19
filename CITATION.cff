@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "Data Analyst Agent Skills: Multi-Agent Skills Suite & Local MCP Server"
+authors:
+  - alias: "kmtalha"
+version: 1.0.0
+date-released: 2026-12-19
+repository-code: "https://github.com/kmtalha/data-analyst-agent-skills"
+license: MIT
+keywords:
+  - data-analysis
+  - multi-agent
+  - mcp-server
+  - duckdb
+  - power-bi
+  - agent-skills
