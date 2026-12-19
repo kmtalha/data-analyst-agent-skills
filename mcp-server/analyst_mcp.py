@@ -77,9 +77,12 @@ def generate_powerbi_project(
     title: str = "",
     subtitle: str = "Commercial Performance, Category Mix & Trend Intelligence",
     palette: str = "corporate",
+    header_color: str = "",
+    accent_color: str = "",
+    spec_path: str = "",
     report_format: str = "legacy",
 ) -> str:
-    """Generate a polished Power BI Desktop Project (.pbip + TMDL + custom executive theme) from a cleaned CSV file."""
+    """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + 2x Retina PNG canvas wallpaper + custom spec) from a cleaned CSV file."""
     result = generate_pbip_project(
         csv_path=csv_path,
         output_dir=output_dir,
@@ -89,6 +92,9 @@ def generate_powerbi_project(
         title=title,
         subtitle=subtitle,
         palette=palette,
+        header_color=header_color,
+        accent_color=accent_color,
+        spec_path=spec_path,
         report_format=report_format,
     )
     return json.dumps(result, indent=2)

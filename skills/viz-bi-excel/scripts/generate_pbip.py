@@ -1,24 +1,18 @@
 """
-Self-contained Executive Power BI Project (.pbip + TMDL + PBIR-Legacy / PBIR) Generator.
+Self-contained Executive Power BI Project (.pbip + TMDL + SaaS Canvas Wallpaper) Generator (v2).
 Bundled directly inside skills/viz-bi-excel/scripts/ so 1-line `npx skills add` works standalone.
 
 Key features:
-  - Generates PBIR-Legacy (report.json) by default so EVERY Power BI Desktop build opens all
-    pages & visuals immediately with ZERO preview flags enabled (--format pbir optional).
-  - Multi-year safe DimDate using YearMonthSort = YEAR([Date]) * 100 + MONTH([Date]).
-  - Tiered KPI ranking (Revenue/Sales first) that never wraps *_pct/*_ratio/*_rate in SUM().
-  - Executive visual polish: company-branded header banner, industry color palettes
-    (corporate, ecommerce, fintech, healthcare, dark), custom Power BI theme JSON,
-    rounded cards with soft shadows, data labels, descending-sorted bar charts, and 2 pages.
-
-Usage:
-  python skills/viz-bi-excel/scripts/generate_pbip.py \
-      --csv analysis/cleaned_data.csv \
-      --output analysis/powerbi \
-      --name Olist_Dashboard \
-      --company "Olist" \
-      --subtitle "Commercial Revenue, Delivery & Category Intelligence" \
-      --palette ecommerce
+  - 2x Retina (2560x1440) SaaS Canvas Wallpaper PNG per page (left nav sidebar, header bar,
+    soft Gaussian drop-shadow card slots, minimalist KPI icon badges) embedded in RegisteredResources.
+  - Clickable transparent sidebar Page Navigation buttons (actionButton -> PageNavigation).
+  - Blueprint-driven `--spec dashboard_spec.json` supporting custom DAX measures & rich visuals:
+      card, combo (lineClusteredColumnComboChart), scatter (scatterChart), treemap, bar (Top-N),
+      column, area, line, donut, matrix (pivotTable), table (tableEx), and horizontal slicer.
+  - PBIR-Legacy (report.json) by default — opens with ZERO preview flags in every Power BI Desktop build.
+  - Multi-year safe DimDate (YearMonthSort = YEAR([Date]) * 100 + MONTH([Date])).
+  - Smart auto-mode: tiered KPI ranking, non-additive exclusion, true-COGS-only Gross Margin %,
+    and cardinality-aware dimension selection (never puts 2-value binary cols on main Bar Charts).
 """
 from __future__ import annotations
 
@@ -31,6 +25,17 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+# Allow sibling canvas_designer import regardless of working directory
+_THIS_DIR = Path(__file__).resolve().parent
+if str(_THIS_DIR) not in sys.path:
+    sys.path.insert(0, str(_THIS_DIR))
+
+from canvas_designer import (  # noqa: E402
+    SIDEBAR_W,
+    render_page_wallpaper,
+    sidebar_nav_rects,
+)
 
 # --- Executive Brand Palettes ---
 PALETTES: dict[str, dict[str, Any]] = {
@@ -122,7 +127,7 @@ PALETTES: dict[str, dict[str, Any]] = {
 }
 
 NON_ADDITIVE_RE = re.compile(
-    r"(_pct$|_percent$|_ratio$|_rate$|_share$|_index$|_score$|_rating$|_avg$|_mean$|percentage|ratio|rate$)",
+    r"(_pct$|_percent$|_ratio$|_rate$|_share$|_index$|_score$|_rating$|_avg$|_mean$|^is_|^has_|percentage|ratio|rate$)",
     re.IGNORECASE,
 )
 
@@ -168,6 +173,14 @@ def _pbi_solid_color(hex_color: str) -> dict[str, Any]:
     return {"solid": {"color": _pbi_lit_str(hex_color)}}
 
 
+def _parse_entity_col(ref: str, default_entity: str) -> tuple[str, str]:
+    """Parse 'DimDate.YearMonth' -> ('DimDate', 'YearMonth') or 'category' -> (default_entity, 'category')."""
+    if "." in ref:
+        ent, col = ref.split(".", 1)
+        return ent.strip(), col.strip()
+    return default_entity, ref.strip()
+
+
 def _infer_date_columns(df: pd.DataFrame) -> list[str]:
     date_cols: list[str] = []
     for col in df.columns:
@@ -187,7 +200,6 @@ def _infer_date_columns(df: pd.DataFrame) -> list[str]:
 
 
 def _kpi_tier(col_name: str) -> tuple[int, str]:
-    """Tiered KPI priority ranking (fixes alphabetical tie-break bug)."""
     c = col_name.lower()
     if NON_ADDITIVE_RE.search(c):
         return (4, c)
@@ -195,7 +207,7 @@ def _kpi_tier(col_name: str) -> tuple[int, str]:
         return (0, c)
     if re.search(r"(net_profit|gross_profit|profit|payment_value|payment|price|amount|aov|margin_value)", c):
         return (1, c)
-    if re.search(r"(cogs|cost|freight|expense|discount|refund)", c):
+    if re.search(r"(cogs|cost_of_goods|product_cost|unit_cost|cost|freight|expense|discount|refund)", c):
         return (2, c)
     if re.search(r"(qty|quantity|units|items|orders|volume)", c):
         return (3, c)
@@ -208,7 +220,8 @@ def _detect_schema_roles(df: pd.DataFrame) -> dict[str, Any]:
 
     additive_cols: list[str] = []
     rate_or_score_cols: list[str] = []
-    categorical_cols: list[str] = []
+    rich_categorical_cols: list[str] = []   # 3..100 distinct values -> great for Bar/Treemap/Scatter
+    binary_categorical_cols: list[str] = []  # 2 distinct values -> better for Donut/Slicer
 
     for col in df.columns:
         col_str = str(col)
@@ -229,17 +242,22 @@ def _detect_schema_roles(df: pd.DataFrame) -> dict[str, Any]:
             sample_vals = series.dropna().astype(str).head(10)
             is_masked = len(sample_vals) > 0 and sample_vals.str.startswith("MASKED_").mean() > 0.5
             is_id = bool(re.search(r"(^id$|_id$|email|phone|name$|hash|token)", col_str, re.IGNORECASE))
-            if not is_masked and not is_id and 2 <= nunique <= 50:
-                categorical_cols.append(col_str)
+            if is_masked or is_id:
+                continue
+            if 3 <= nunique <= 100:
+                rich_categorical_cols.append(col_str)
+            elif nunique == 2:
+                binary_categorical_cols.append(col_str)
 
     additive_cols.sort(key=_kpi_tier)
-    rate_or_score_cols.sort(key=lambda c: (0 if re.search(r"(score|rating|margin|late|return)", c, re.I) else 1, c.lower()))
+    rate_or_score_cols.sort(key=lambda c: (0 if re.search(r"(score|rating|late|margin|return|churn)", c, re.I) else 1, c.lower()))
 
     cat_priority = re.compile(
-        r"(category|region|state|segment|channel|city|status|payment_type|country|department|product|delivery)",
+        r"(category|region|state|segment|channel|city|payment_type|country|department|product|delivery_status|status)",
         re.IGNORECASE,
     )
-    categorical_cols.sort(key=lambda c: (0 if cat_priority.search(c) else 1, c.lower()))
+    rich_categorical_cols.sort(key=lambda c: (0 if cat_priority.search(c) else 1, c.lower()))
+    binary_categorical_cols.sort(key=lambda c: (0 if cat_priority.search(c) else 1, c.lower()))
 
     return {
         "date_cols": date_cols,
@@ -247,7 +265,9 @@ def _detect_schema_roles(df: pd.DataFrame) -> dict[str, Any]:
         "additive_cols": additive_cols,
         "rate_or_score_cols": rate_or_score_cols,
         "numeric_cols": additive_cols + rate_or_score_cols,
-        "categorical_cols": categorical_cols,
+        "rich_categorical_cols": rich_categorical_cols,
+        "binary_categorical_cols": binary_categorical_cols,
+        "categorical_cols": rich_categorical_cols + binary_categorical_cols,
     }
 
 
@@ -263,90 +283,112 @@ def _pandas_to_tmdl_and_m(series: pd.Series, is_date: bool) -> tuple[str, str, s
     return "string", "type text", None, "none"
 
 
-def _build_measures(
+def _build_auto_measures(
     table_name: str,
     additive_cols: list[str],
     rate_or_score_cols: list[str],
 ) -> list[dict[str, str]]:
-    """Build clean production DAX measures — additive SUMs first, non-additive AVERAGES safely separated."""
+    """Build domain-accurate auto DAX measures (true COGS only for Gross Margin %!)."""
     tq = _tmdl_quote(table_name)
     measures: list[dict[str, str]] = []
-
     primary_metric = additive_cols[0] if additive_cols else None
 
-    # 1. Primary Revenue/Sales KPI first (so KPI Card 1 & main charts highlight the #1 metric!)
     if primary_metric:
-        measures.append(
-            {
-                "name": f"Total {_human_label(primary_metric)}",
-                "expression": f"SUM({tq}[{primary_metric}])",
-                "format": "#,0.00",
-            }
-        )
+        measures.append({
+            "name": f"Total {_human_label(primary_metric)}",
+            "expression": f"SUM({tq}[{primary_metric}])",
+            "format": "#,0.00",
+            "icon": "revenue",
+        })
 
-    # 2. Record / Order volume KPI
-    measures.append(
-        {
-            "name": "Total Records",
-            "expression": f"COUNTROWS({tq})",
-            "format": "#,0",
-        }
-    )
+    measures.append({
+        "name": "Total Records",
+        "expression": f"COUNTROWS({tq})",
+        "format": "#,0",
+        "icon": "orders",
+    })
 
-    # 3. Gross Margin % (strictly matching additive rev_col & additive cost_col — NEVER *_pct/*_ratio!)
     rev_col = next(
-        (c for c in additive_cols if re.search(r"(net_revenue|revenue|sales|gross_amount|payment|price)", c, re.I)),
+        (c for c in additive_cols if re.search(r"(net_revenue|revenue|sales|gross_amount|payment|price|gmv)", c, re.I)),
         None,
     )
-    cost_col = next(
-        (c for c in additive_cols if re.search(r"(cogs|cost|freight|expense)", c, re.I) and c != rev_col),
+    # Only compute Gross Margin % from TRUE cost-of-goods columns (NEVER freight!)
+    true_cogs_col = next(
+        (c for c in additive_cols if re.search(r"(^cogs$|cost_of_goods|product_cost|unit_cost|total_cost)", c, re.I) and c != rev_col),
         None,
     )
-    if rev_col and cost_col:
-        measures.append(
-            {
-                "name": "Gross Margin %",
-                "expression": (
-                    f"VAR _Rev = SUM({tq}[{rev_col}]) "
-                    f"VAR _Cost = SUM({tq}[{cost_col}]) "
-                    f"RETURN DIVIDE(_Rev - _Cost, _Rev, 0)"
-                ),
-                "format": "0.0%",
-            }
-        )
+    freight_col = next(
+        (c for c in additive_cols if re.search(r"freight|shipping", c, re.I) and c != rev_col),
+        None,
+    )
 
-    # 4. Average of primary additive KPI (e.g. Average Order Value / Avg Net Revenue)
+    if rev_col and true_cogs_col:
+        measures.append({
+            "name": "Gross Margin %",
+            "expression": (
+                f"VAR _Rev = SUM({tq}[{rev_col}]) "
+                f"VAR _Cost = SUM({tq}[{true_cogs_col}]) "
+                f"RETURN DIVIDE(_Rev - _Cost, _Rev, 0)"
+            ),
+            "format": "0.0%",
+            "icon": "trend",
+        })
+    elif rev_col and freight_col:
+        measures.append({
+            "name": "Freight % of Revenue",
+            "expression": f"DIVIDE(SUM({tq}[{freight_col}]), SUM({tq}[{rev_col}]), 0)",
+            "format": "0.0%",
+            "icon": "alert",
+        })
+
     if primary_metric:
-        measures.append(
-            {
-                "name": f"Avg {_human_label(primary_metric)}",
-                "expression": f"AVERAGE({tq}[{primary_metric}])",
-                "format": "#,0.00",
-            }
-        )
+        measures.append({
+            "name": f"Avg {_human_label(primary_metric)}",
+            "expression": f"AVERAGE({tq}[{primary_metric}])",
+            "format": "#,0.00",
+            "icon": "trend",
+        })
 
-    # 5. Up to 2 additional additive totals
     for col in additive_cols[1:3]:
-        measures.append(
-            {
-                "name": f"Total {_human_label(col)}",
-                "expression": f"SUM({tq}[{col}])",
-                "format": "#,0.00",
-            }
-        )
+        measures.append({
+            "name": f"Total {_human_label(col)}",
+            "expression": f"SUM({tq}[{col}])",
+            "format": "#,0.00",
+            "icon": "revenue",
+        })
 
-    # 6. Non-additive rate/score/ratio columns use AVERAGE (never SUM!)
     for col in rate_or_score_cols[:2]:
-        is_pct_name = bool(re.search(r"(pct|percent|rate|ratio|share)", col, re.I))
-        measures.append(
-            {
-                "name": f"Avg {_human_label(col)}",
-                "expression": f"AVERAGE({tq}[{col}])",
-                "format": "0.00" if not is_pct_name else "0.00",
-            }
-        )
+        is_rate_or_flag = bool(re.search(r"(^is_|^has_|rate$|ratio$|share$)", col, re.I))
+        measures.append({
+            "name": f"Avg {_human_label(col)}",
+            "expression": f"AVERAGE({tq}[{col}])",
+            "format": "0.0%" if is_rate_or_flag else "0.00",
+            "icon": "alert" if re.search(r"(late|churn|risk|delay|refund)", col, re.I) else "check",
+        })
 
     return measures
+
+
+def _merge_measures(auto_measures: list[dict[str, str]], spec_measures: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    if not spec_measures:
+        return auto_measures
+    merged: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for m in spec_measures:
+        name = str(m["name"]).strip()
+        if name and name not in seen:
+            merged.append({
+                "name": name,
+                "expression": str(m["expression"]).strip(),
+                "format": str(m.get("format", "#,0.00")),
+                "icon": str(m.get("icon", "revenue")),
+            })
+            seen.add(name)
+    for m in auto_measures:
+        if m["name"] not in seen:
+            merged.append(m)
+            seen.add(m["name"])
+    return merged
 
 
 def _render_fact_tmdl(
@@ -390,104 +432,100 @@ def _render_fact_tmdl(
     col_count = len(df.columns)
     type_list = ", ".join(m_type_pairs)
 
-    lines.extend(
-        [
-            f"\tpartition {_tmdl_quote(table_name)} = m",
-            "\t\tmode: import",
-            "\t\tsource =",
-            "\t\t\t\tlet",
-            f'\t\t\t\t\tSource = Csv.Document(File.Contents("{csv_path_str}"), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
-            '\t\t\t\t\t#"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),',
-            f'\t\t\t\t\t#"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{{type_list}}})',
-            "\t\t\t\tin",
-            '\t\t\t\t\t#"Changed Type"',
-            "",
-            "\t\tannotation PBI_NavigationStepName = Navigation",
-            "",
-            "\t\tannotation PBI_ResultType = Table",
-            "",
-        ]
-    )
+    lines.extend([
+        f"\tpartition {_tmdl_quote(table_name)} = m",
+        "\t\tmode: import",
+        "\t\tsource =",
+        "\t\t\t\tlet",
+        f'\t\t\t\t\tSource = Csv.Document(File.Contents("{csv_path_str}"), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
+        '\t\t\t\t\t#"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),',
+        f'\t\t\t\t\t#"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{{type_list}}})',
+        "\t\t\t\tin",
+        '\t\t\t\t\t#"Changed Type"',
+        "",
+        "\t\tannotation PBI_NavigationStepName = Navigation",
+        "",
+        "\t\tannotation PBI_ResultType = Table",
+        "",
+    ])
     return "\n".join(lines)
 
 
 def _render_dim_date_tmdl(fact_table: str, date_col: str) -> str:
     """Multi-year safe DimDate using YearMonthSort = YEAR([Date]) * 100 + MONTH([Date])."""
     tq = _tmdl_quote(fact_table)
-    return "\n".join(
-        [
-            "table DimDate",
-            f"\tlineageTag: {_new_guid()}",
-            "\tdataCategory: Time",
-            "",
-            "\tcolumn Date",
-            "\t\tdataType: dateTime",
-            "\t\tisKey",
-            "\t\tformatString: Short Date",
-            f"\t\tlineageTag: {_new_guid()}",
-            "\t\tsummarizeBy: none",
-            "\t\tisNameInferred",
-            "\t\tsourceColumn: [Date]",
-            "",
-            "\t\tannotation SummarizationSetBy = Automatic",
-            "",
-            "\tcolumn Year",
-            "\t\tdataType: int64",
-            "\t\tformatString: 0",
-            f"\t\tlineageTag: {_new_guid()}",
-            "\t\tsummarizeBy: none",
-            "\t\tisNameInferred",
-            "\t\tsourceColumn: [Year]",
-            "",
-            "\t\tannotation SummarizationSetBy = Automatic",
-            "",
-            "\tcolumn MonthNumber",
-            "\t\tdataType: int64",
-            "\t\tformatString: 0",
-            f"\t\tlineageTag: {_new_guid()}",
-            "\t\tsummarizeBy: none",
-            "\t\tisNameInferred",
-            "\t\tsourceColumn: [MonthNumber]",
-            "",
-            "\t\tannotation SummarizationSetBy = Automatic",
-            "",
-            "\tcolumn YearMonthSort",
-            "\t\tdataType: int64",
-            "\t\tformatString: 0",
-            f"\t\tlineageTag: {_new_guid()}",
-            "\t\tsummarizeBy: none",
-            "\t\tisNameInferred",
-            "\t\tsourceColumn: [YearMonthSort]",
-            "",
-            "\t\tannotation SummarizationSetBy = Automatic",
-            "",
-            "\tcolumn YearMonth",
-            "\t\tdataType: string",
-            f"\t\tlineageTag: {_new_guid()}",
-            "\t\tsummarizeBy: none",
-            "\t\tisNameInferred",
-            "\t\tsourceColumn: [YearMonth]",
-            "\t\tsortByColumn: YearMonthSort",
-            "",
-            "\t\tannotation SummarizationSetBy = Automatic",
-            "",
-            "\tpartition DimDate = calculated",
-            "\t\tmode: import",
-            "\t\tsource =",
-            "\t\t\t\tADDCOLUMNS(",
-            f"\t\t\t\t\tCALENDAR(DATE(YEAR(MIN({tq}[{date_col}])), 1, 1), DATE(YEAR(MAX({tq}[{date_col}])), 12, 31)),",
-            '\t\t\t\t\t"Year", YEAR([Date]),',
-            '\t\t\t\t\t"MonthNumber", MONTH([Date]),',
-            '\t\t\t\t\t"YearMonthSort", YEAR([Date]) * 100 + MONTH([Date]),',
-            '\t\t\t\t\t"YearMonth", FORMAT([Date], "YYYY-MM")',
-            "\t\t\t\t)",
-            "",
-        ]
-    )
+    return "\n".join([
+        "table DimDate",
+        f"\tlineageTag: {_new_guid()}",
+        "\tdataCategory: Time",
+        "",
+        "\tcolumn Date",
+        "\t\tdataType: dateTime",
+        "\t\tisKey",
+        "\t\tformatString: Short Date",
+        f"\t\tlineageTag: {_new_guid()}",
+        "\t\tsummarizeBy: none",
+        "\t\tisNameInferred",
+        "\t\tsourceColumn: [Date]",
+        "",
+        "\t\tannotation SummarizationSetBy = Automatic",
+        "",
+        "\tcolumn Year",
+        "\t\tdataType: int64",
+        "\t\tformatString: 0",
+        f"\t\tlineageTag: {_new_guid()}",
+        "\t\tsummarizeBy: none",
+        "\t\tisNameInferred",
+        "\t\tsourceColumn: [Year]",
+        "",
+        "\t\tannotation SummarizationSetBy = Automatic",
+        "",
+        "\tcolumn MonthNumber",
+        "\t\tdataType: int64",
+        "\t\tformatString: 0",
+        f"\t\tlineageTag: {_new_guid()}",
+        "\t\tsummarizeBy: none",
+        "\t\tisNameInferred",
+        "\t\tsourceColumn: [MonthNumber]",
+        "",
+        "\t\tannotation SummarizationSetBy = Automatic",
+        "",
+        "\tcolumn YearMonthSort",
+        "\t\tdataType: int64",
+        "\t\tformatString: 0",
+        f"\t\tlineageTag: {_new_guid()}",
+        "\t\tsummarizeBy: none",
+        "\t\tisNameInferred",
+        "\t\tsourceColumn: [YearMonthSort]",
+        "",
+        "\t\tannotation SummarizationSetBy = Automatic",
+        "",
+        "\tcolumn YearMonth",
+        "\t\tdataType: string",
+        f"\t\tlineageTag: {_new_guid()}",
+        "\t\tsummarizeBy: none",
+        "\t\tisNameInferred",
+        "\t\tsourceColumn: [YearMonth]",
+        "\t\tsortByColumn: YearMonthSort",
+        "",
+        "\t\tannotation SummarizationSetBy = Automatic",
+        "",
+        "\tpartition DimDate = calculated",
+        "\t\tmode: import",
+        "\t\tsource =",
+        "\t\t\t\tADDCOLUMNS(",
+        f"\t\t\t\t\tCALENDAR(DATE(YEAR(MIN({tq}[{date_col}])), 1, 1), DATE(YEAR(MAX({tq}[{date_col}])), 12, 31)),",
+        '\t\t\t\t\t"Year", YEAR([Date]),',
+        '\t\t\t\t\t"MonthNumber", MONTH([Date]),',
+        '\t\t\t\t\t"YearMonthSort", YEAR([Date]) * 100 + MONTH([Date]),',
+        '\t\t\t\t\t"YearMonth", FORMAT([Date], "YYYY-MM")',
+        "\t\t\t\t)",
+        "",
+    ])
 
 
-def _build_custom_theme(theme_name: str, palette: dict[str, Any]) -> dict[str, Any]:
-    """Build a polished Power BI Custom Theme JSON for executive visual consistency."""
+def _build_custom_theme(theme_name: str, palette: dict[str, Any], has_wallpaper: bool) -> dict[str, Any]:
+    """Executive theme JSON. When PNG wallpaper is embedded, visuals stay transparent inside PNG card slots."""
     return {
         "name": theme_name,
         "dataColors": palette["data_colors"],
@@ -495,67 +533,43 @@ def _build_custom_theme(theme_name: str, palette: dict[str, Any]) -> dict[str, A
         "foreground": palette["title_text"],
         "tableAccent": palette["accent"],
         "textClasses": {
-            "callout": {
-                "fontSize": 26,
-                "fontFace": "Segoe UI Bold",
-                "color": palette["kpi_value"],
-            },
-            "title": {
-                "fontSize": 12,
-                "fontFace": "Segoe UI Semibold",
-                "color": palette["title_text"],
-            },
-            "header": {
-                "fontSize": 11,
-                "fontFace": "Segoe UI Semibold",
-                "color": palette["title_text"],
-            },
-            "label": {
-                "fontSize": 10,
-                "fontFace": "Segoe UI",
-                "color": palette["muted_text"],
-            },
+            "callout": {"fontSize": 24, "fontFace": "Segoe UI Bold", "color": palette["kpi_value"]},
+            "title": {"fontSize": 11, "fontFace": "Segoe UI Semibold", "color": palette["title_text"]},
+            "header": {"fontSize": 10, "fontFace": "Segoe UI Semibold", "color": palette["title_text"]},
+            "label": {"fontSize": 9, "fontFace": "Segoe UI", "color": palette["muted_text"]},
         },
         "visualStyles": {
             "page": {
                 "*": {
-                    "background": [
-                        {"color": {"solid": {"color": palette["canvas_bg"]}}, "transparency": 0}
-                    ],
-                    "outspace": [
-                        {"color": {"solid": {"color": palette["outspace_bg"]}}, "transparency": 0}
-                    ],
+                    "background": [{"color": {"solid": {"color": palette["canvas_bg"]}}, "transparency": 0}],
+                    "outspace": [{"color": {"solid": {"color": palette["outspace_bg"]}}, "transparency": 0}],
                 }
             },
             "*": {
                 "*": {
                     "background": [
-                        {"show": True, "color": {"solid": {"color": palette["card_bg"]}}, "transparency": 0}
-                    ],
-                    "border": [
-                        {"show": True, "color": {"solid": {"color": palette["card_border"]}}, "radius": 10}
-                    ],
-                    "dropShadow": [
                         {
-                            "show": True,
-                            "color": {"solid": {"color": "#0F172A"}},
-                            "transparency": 88,
-                            "blur": 12,
-                            "angle": 90,
-                            "distance": 4,
-                            "position": "Outer",
-                            "preset": "BottomRight",
+                            "show": not has_wallpaper,
+                            "color": {"solid": {"color": palette["card_bg"]}},
+                            "transparency": 100 if has_wallpaper else 0,
                         }
                     ],
+                    "border": [
+                        {
+                            "show": not has_wallpaper,
+                            "color": {"solid": {"color": palette["card_border"]}},
+                            "radius": 10,
+                        }
+                    ],
+                    "dropShadow": [{"show": False}],
                     "title": [
                         {
                             "show": True,
                             "fontColor": {"solid": {"color": palette["title_text"]}},
                             "fontFamily": "Segoe UI Semibold",
-                            "fontSize": 12,
+                            "fontSize": 11,
                         }
                     ],
-                    "visualHeader": [{"show": True}],
                 }
             },
             "card": {
@@ -563,7 +577,7 @@ def _build_custom_theme(theme_name: str, palette: dict[str, Any]) -> dict[str, A
                     "labels": [
                         {
                             "color": {"solid": {"color": palette["kpi_value"]}},
-                            "fontSize": 26,
+                            "fontSize": 24,
                             "fontFamily": "Segoe UI Bold",
                         }
                     ],
@@ -571,36 +585,34 @@ def _build_custom_theme(theme_name: str, palette: dict[str, Any]) -> dict[str, A
                         {
                             "show": True,
                             "color": {"solid": {"color": palette["muted_text"]}},
-                            "fontSize": 10,
+                            "fontSize": 9,
                             "fontFamily": "Segoe UI",
                         }
                     ],
                 }
             },
             "clusteredBarChart": {
-                "*": {
-                    "labels": [
-                        {"show": True, "color": {"solid": {"color": palette["title_text"]}}, "fontSize": 9}
-                    ],
-                }
+                "*": {"labels": [{"show": True, "color": {"solid": {"color": palette["title_text"]}}, "fontSize": 9}]}
             },
             "clusteredColumnChart": {
-                "*": {
-                    "labels": [
-                        {"show": True, "color": {"solid": {"color": palette["title_text"]}}, "fontSize": 9}
-                    ],
-                }
+                "*": {"labels": [{"show": True, "color": {"solid": {"color": palette["title_text"]}}, "fontSize": 9}]}
             },
-            "lineChart": {
-                "*": {
-                    "lineStyles": [{"strokeWidth": 3, "lineStyle": "solid"}],
-                    "dataPoint": [{"show": True}],
-                }
-            },
-            "areaChart": {
+            "lineClusteredColumnComboChart": {
                 "*": {
                     "lineStyles": [{"strokeWidth": 3, "lineStyle": "solid"}],
                     "labels": [{"show": False}],
+                    "legend": [{"show": True, "position": "Top"}],
+                }
+            },
+            "scatterChart": {
+                "*": {
+                    "categoryLabels": [{"show": True, "color": {"solid": {"color": palette["title_text"]}}, "fontSize": 9}],
+                }
+            },
+            "treemap": {
+                "*": {
+                    "labels": [{"show": True}],
+                    "dataPoint": [{"show": True}],
                 }
             },
             "donutChart": {
@@ -620,10 +632,105 @@ def _build_custom_theme(theme_name: str, palette: dict[str, Any]) -> dict[str, A
 
 
 # =====================================================================
-# PBIR-Legacy Visual Container Builders (Zero Preview Flags Needed!)
+# Layout Slot Engine (Right of 192px Sidebar: x=212..1252, w=1040)
 # =====================================================================
 
-def _legacy_vc_base(
+def _assign_page_slots(layout_name: str, visuals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Assign pixel-perfect 1280x720 slots to each visual on a page (aligned with Retina PNG)."""
+    x0 = SIDEBAR_W + 20  # 212
+    total_w = 1040       # 212..1252
+    gap = 16
+    half_w = (total_w - gap) // 2  # 512
+
+    cards = [v for v in visuals if v.get("type") == "card"]
+    slicers = [v for v in visuals if v.get("type") == "slicer"]
+    charts = [v for v in visuals if v.get("type") not in {"card", "slicer"}]
+
+    assigned: list[dict[str, Any]] = []
+
+    if layout_name == "top2_bottom1" or (layout_name != "2x2" and not cards and len(charts) == 3 and not slicers):
+        # Top 2 charts + Bottom full-width Matrix/Table
+        coords = [
+            (x0, 92, half_w, 296),
+            (x0 + half_w + gap, 92, half_w, 296),
+            (x0, 404, total_w, 298),
+        ]
+        for idx, v in enumerate(charts[:3]):
+            cx, cy, cw, ch = coords[idx]
+            assigned.append({**v, "x": cx, "y": cy, "width": cw, "height": ch, "kind": v["type"]})
+        return assigned
+
+    if layout_name == "2x2" or (not cards and len(charts) >= 4 and not slicers):
+        # 2x2 Analytical Grid (y=92..392, y=408..704)
+        coords = [
+            (x0, 92, half_w, 296),
+            (x0 + half_w + gap, 92, half_w, 296),
+            (x0, 404, half_w, 298),
+            (x0 + half_w + gap, 404, half_w, 298),
+        ]
+        for idx, v in enumerate(charts[:4]):
+            cx, cy, cw, ch = coords[idx]
+            assigned.append({**v, "x": cx, "y": cy, "width": cw, "height": ch, "kind": v["type"]})
+        return assigned
+
+    # Default Executive SaaS Grid: optional top KPI cards + main charts + optional bottom slicer(s)
+    curr_y = 92
+    if cards:
+        n_cards = min(len(cards), 4)
+        card_w = (total_w - gap * (n_cards - 1)) // n_cards
+        card_h = 104
+        for idx, c in enumerate(cards[:n_cards]):
+            assigned.append({
+                **c,
+                "x": x0 + idx * (card_w + gap),
+                "y": curr_y,
+                "width": card_w,
+                "height": card_h,
+                "kind": "card",
+            })
+        curr_y += card_h + gap  # 212
+
+    slicer_h = 116 if slicers else 0
+    chart_area_h = (702 - curr_y) - (slicer_h + gap if slicers else 0)
+
+    if len(charts) == 1:
+        assigned.append({**charts[0], "x": x0, "y": curr_y, "width": total_w, "height": chart_area_h, "kind": charts[0]["type"]})
+    elif len(charts) == 2:
+        assigned.append({**charts[0], "x": x0, "y": curr_y, "width": half_w, "height": chart_area_h, "kind": charts[0]["type"]})
+        assigned.append({**charts[1], "x": x0 + half_w + gap, "y": curr_y, "width": half_w, "height": chart_area_h, "kind": charts[1]["type"]})
+    elif len(charts) >= 3:
+        top_h = (chart_area_h - gap) // 2
+        bot_h = chart_area_h - gap - top_h
+        assigned.append({**charts[0], "x": x0, "y": curr_y, "width": half_w, "height": top_h, "kind": charts[0]["type"]})
+        assigned.append({**charts[1], "x": x0 + half_w + gap, "y": curr_y, "width": half_w, "height": top_h, "kind": charts[1]["type"]})
+        if len(charts) == 3:
+            assigned.append({**charts[2], "x": x0, "y": curr_y + top_h + gap, "width": total_w, "height": bot_h, "kind": charts[2]["type"]})
+        else:
+            assigned.append({**charts[2], "x": x0, "y": curr_y + top_h + gap, "width": half_w, "height": bot_h, "kind": charts[2]["type"]})
+            assigned.append({**charts[3], "x": x0 + half_w + gap, "y": curr_y + top_h + gap, "width": half_w, "height": bot_h, "kind": charts[3]["type"]})
+
+    if slicers:
+        sy = 702 - slicer_h
+        n_s = min(len(slicers), 2)
+        sw = (total_w - gap * (n_s - 1)) // n_s
+        for idx, sl in enumerate(slicers[:n_s]):
+            assigned.append({
+                **sl,
+                "x": x0 + idx * (sw + gap),
+                "y": sy,
+                "width": sw,
+                "height": slicer_h,
+                "kind": "slicer",
+            })
+
+    return assigned
+
+
+# =====================================================================
+# PBIR-Legacy Visual Builders (Zero Preview Flags Needed!)
+# =====================================================================
+
+def _vc_shell(
     name: str,
     x: int,
     y: int,
@@ -631,6 +738,7 @@ def _legacy_vc_base(
     height: int,
     z: int,
     single_visual: dict[str, Any],
+    filters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     config_obj = {
         "name": name,
@@ -656,522 +764,531 @@ def _legacy_vc_base(
         "width": float(width),
         "height": float(height),
         "tabOrder": z,
-        "filters": "[]",
+        "filters": json.dumps(filters or []),
         "config": json.dumps(config_obj),
     }
 
 
-def _legacy_vc_objects_card(title: str, palette: dict[str, Any], bg: str | None = None, show_title: bool = True) -> dict[str, Any]:
-    return {
+def _vc_objects(title: str, palette: dict[str, Any], has_wallpaper: bool, show_title: bool = True) -> dict[str, Any]:
+    objs: dict[str, Any] = {
         "background": [
             {
                 "properties": {
-                    "show": _pbi_lit_bool(True),
-                    "color": _pbi_solid_color(bg or palette["card_bg"]),
-                    "transparency": _pbi_lit_num(0, "D"),
+                    "show": _pbi_lit_bool(not has_wallpaper),
+                    "color": _pbi_solid_color(palette["card_bg"]),
+                    "transparency": _pbi_lit_num(100 if has_wallpaper else 0, "D"),
                 }
             }
         ],
         "border": [
             {
                 "properties": {
-                    "show": _pbi_lit_bool(True),
+                    "show": _pbi_lit_bool(not has_wallpaper),
                     "color": _pbi_solid_color(palette["card_border"]),
                     "radius": _pbi_lit_num(10, "D"),
                 }
             }
         ],
-        "dropShadow": [
-            {
-                "properties": {
-                    "show": _pbi_lit_bool(True),
-                    "color": _pbi_solid_color("#0F172A"),
-                    "transparency": _pbi_lit_num(88, "D"),
-                    "blur": _pbi_lit_num(10, "D"),
-                }
-            }
-        ],
+        "dropShadow": [{"properties": {"show": _pbi_lit_bool(False)}}],
         "title": [
             {
                 "properties": {
                     "show": _pbi_lit_bool(show_title),
                     "text": _pbi_lit_str(title),
                     "fontColor": _pbi_solid_color(palette["title_text"]),
-                    "fontSize": _pbi_lit_num(12, "D"),
+                    "fontSize": _pbi_lit_num(11, "D"),
                 }
             }
         ],
     }
+    return objs
 
 
-def _legacy_header_banner(
-    title: str,
-    subtitle: str,
-    page_badge: str,
-    palette: dict[str, Any],
-    z_start: int,
-) -> list[dict[str, Any]]:
-    """Create a full-width branded executive header bar + 4px accent divider strip."""
-    header_visual = {
-        "visualType": "textbox",
-        "drillFilterOtherVisuals": True,
-        "objects": {
-            "general": [
-                {
-                    "properties": {
-                        "paragraphs": [
-                            {
-                                "textRuns": [
-                                    {
-                                        "value": title,
-                                        "textStyle": {
-                                            "fontFamily": "Segoe UI",
-                                            "fontSize": "18pt",
-                                            "fontWeight": "bold",
-                                            "color": palette["header_text"],
-                                        },
-                                    }
-                                ],
-                                "horizontalTextAlignment": "left",
-                            },
-                            {
-                                "textRuns": [
-                                    {
-                                        "value": f"{subtitle}   •   {page_badge}",
-                                        "textStyle": {
-                                            "fontFamily": "Segoe UI",
-                                            "fontSize": "10pt",
-                                            "color": palette["header_sub"],
-                                        },
-                                    }
-                                ],
-                                "horizontalTextAlignment": "left",
-                            },
-                        ]
-                    }
-                }
-            ]
+def _make_top_n_filter(entity: str, col: str, meas_entity: str, measure_name: str, top_n: int) -> dict[str, Any]:
+    """Power BI Top-N visual-level filter on a categorical axis."""
+    return {
+        "name": f"topn_{_new_guid()[:8]}",
+        "expression": {
+            "Column": {
+                "Expression": {"SourceRef": {"Entity": entity}},
+                "Property": col,
+            }
         },
-        "vcObjects": {
-            "background": [
-                {
-                    "properties": {
-                        "show": _pbi_lit_bool(True),
-                        "color": _pbi_solid_color(palette["header_bg"]),
-                        "transparency": _pbi_lit_num(0, "D"),
-                    }
-                }
-            ],
-            "border": [{"properties": {"show": _pbi_lit_bool(False)}}],
-            "dropShadow": [{"properties": {"show": _pbi_lit_bool(False)}}],
-            "title": [{"properties": {"show": _pbi_lit_bool(False)}}],
-            "padding": [
-                {
-                    "properties": {
-                        "left": _pbi_lit_num(20, "D"),
-                        "top": _pbi_lit_num(10, "D"),
-                    }
-                }
-            ],
-        },
-    }
-
-    accent_strip = {
-        "visualType": "textbox",
-        "drillFilterOtherVisuals": True,
-        "objects": {"general": [{"properties": {"paragraphs": [{"textRuns": [{"value": ""}]}]}}]},
-        "vcObjects": {
-            "background": [
-                {
-                    "properties": {
-                        "show": _pbi_lit_bool(True),
-                        "color": _pbi_solid_color(palette["accent"]),
-                        "transparency": _pbi_lit_num(0, "D"),
-                    }
-                }
-            ],
-            "border": [{"properties": {"show": _pbi_lit_bool(False)}}],
-            "dropShadow": [{"properties": {"show": _pbi_lit_bool(False)}}],
-            "title": [{"properties": {"show": _pbi_lit_bool(False)}}],
-        },
-    }
-
-    return [
-        _legacy_vc_base(f"header_banner_{z_start}", 0, 0, 1280, 72, z_start, header_visual),
-        _legacy_vc_base(f"header_accent_{z_start}", 0, 72, 1280, 4, z_start + 1, accent_strip),
-    ]
-
-
-def _legacy_kpi_card(
-    name: str,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-    z: int,
-    entity: str,
-    measure_name: str,
-    palette: dict[str, Any],
-    accent_color: str,
-) -> list[dict[str, Any]]:
-    """Styled KPI card with subtle top accent stripe, rounded corners, and bold value."""
-    single_visual = {
-        "visualType": "card",
-        "projections": {"Values": [{"queryRef": f"{entity}.{measure_name}"}]},
-        "prototypeQuery": {
+        "filter": {
             "Version": 2,
-            "From": [{"Name": "f", "Entity": entity, "Type": 0}],
-            "Select": [
-                {
-                    "Measure": {"Expression": {"SourceRef": {"Source": "f"}}, "Property": measure_name},
-                    "Name": f"{entity}.{measure_name}",
-                    "NativeReferenceName": measure_name,
-                }
+            "From": [
+                {"Name": "c", "Entity": entity, "Type": 0},
+                *([] if entity == meas_entity else [{"Name": "m", "Entity": meas_entity, "Type": 0}]),
             ],
-        },
-        "drillFilterOtherVisuals": True,
-        "objects": {
-            "labels": [
+            "Where": [
                 {
-                    "properties": {
-                        "color": _pbi_solid_color(palette["kpi_value"]),
-                        "fontSize": _pbi_lit_num(26, "D"),
+                    "Condition": {
+                        "Top": {
+                            "Count": int(top_n),
+                            "Expression": {
+                                "Measure": {
+                                    "Expression": {"SourceRef": {"Source": "c" if entity == meas_entity else "m"}},
+                                    "Property": measure_name,
+                                }
+                            },
+                            "OrderBy": [
+                                {
+                                    "Direction": 2,
+                                    "Expression": {
+                                        "Measure": {
+                                            "Expression": {"SourceRef": {"Source": "c" if entity == meas_entity else "m"}},
+                                            "Property": measure_name,
+                                        }
+                                    },
+                                }
+                            ],
+                        }
                     }
                 }
             ],
-            "categoryLabels": [
-                {
-                    "properties": {
-                        "show": _pbi_lit_bool(True),
-                        "color": _pbi_solid_color(palette["muted_text"]),
-                        "fontSize": _pbi_lit_num(10, "D"),
-                    }
-                }
-            ],
         },
-        "vcObjects": _legacy_vc_objects_card(measure_name, palette, show_title=False),
+        "type": "TopN",
+        "howCreated": 0,
     }
 
-    # Crisp 4px accent bar at the top edge of each KPI card
-    top_bar = {
-        "visualType": "textbox",
+
+def _build_sidebar_nav_button(
+    name: str,
+    rect: dict[str, Any],
+    target_section_id: str,
+    z: int,
+) -> dict[str, Any]:
+    """Transparent clickable PageNavigation actionButton overlaid on a sidebar nav pill."""
+    single_visual = {
+        "visualType": "actionButton",
         "drillFilterOtherVisuals": True,
-        "objects": {"general": [{"properties": {"paragraphs": [{"textRuns": [{"value": ""}]}]}}]},
+        "objects": {
+            "icon": [{"properties": {"shapeType": _pbi_lit_str("blank")}}],
+            "outline": [{"properties": {"show": _pbi_lit_bool(False)}}],
+            "fill": [{"properties": {"show": _pbi_lit_bool(False)}}],
+            "text": [{"properties": {"show": _pbi_lit_bool(False)}}],
+        },
         "vcObjects": {
-            "background": [
-                {
-                    "properties": {
-                        "show": _pbi_lit_bool(True),
-                        "color": _pbi_solid_color(accent_color),
-                        "transparency": _pbi_lit_num(0, "D"),
-                    }
-                }
-            ],
+            "background": [{"properties": {"show": _pbi_lit_bool(False)}}],
             "border": [{"properties": {"show": _pbi_lit_bool(False)}}],
             "dropShadow": [{"properties": {"show": _pbi_lit_bool(False)}}],
             "title": [{"properties": {"show": _pbi_lit_bool(False)}}],
+            "visualHeader": [{"properties": {"show": _pbi_lit_bool(False)}}],
+            "visualLink": [
+                {
+                    "properties": {
+                        "show": _pbi_lit_bool(True),
+                        "type": _pbi_lit_str("PageNavigation"),
+                        "navigationSection": _pbi_lit_str(target_section_id),
+                    }
+                }
+            ],
         },
+        "howCreated": "InsertVisualButton",
     }
-
-    return [
-        _legacy_vc_base(name, x, y, width, height, z, single_visual),
-        _legacy_vc_base(f"{name}_accent", x + 12, y + 4, width - 24, 4, z + 100, top_bar),
-    ]
+    return _vc_shell(name, rect["x"], rect["y"], rect["width"], rect["height"], z, single_visual)
 
 
-def _legacy_chart(
-    name: str,
-    visual_type: str,
-    title: str,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-    z: int,
-    cat_entity: str,
-    cat_col: str,
-    meas_entity: str,
-    measure_name: str,
+def _build_visual_from_slot(
+    slot: dict[str, Any],
+    idx: int,
+    safe_table: str,
     palette: dict[str, Any],
-    sort_desc_by_measure: bool = True,
+    has_wallpaper: bool,
 ) -> dict[str, Any]:
-    same_entity = cat_entity == meas_entity
-    from_clause = [{"Name": "c", "Entity": cat_entity, "Type": 0}]
-    meas_alias = "c"
-    if not same_entity:
-        from_clause.append({"Name": "m", "Entity": meas_entity, "Type": 0})
-        meas_alias = "m"
+    vtype = slot["type"]
+    x, y, w, h = slot["x"], slot["y"], slot["width"], slot["height"]
+    z = 20 + idx
+    vname = f"{vtype}_{idx + 1}"
 
-    measure_expr = {"Measure": {"Expression": {"SourceRef": {"Source": meas_alias}}, "Property": measure_name}}
-    cat_expr = {"Column": {"Expression": {"SourceRef": {"Source": "c"}}, "Property": cat_col}}
+    # Inset padding inside the PNG card slot so charts breathe cleanly inside the rounded frame
+    pad_x = 12 if has_wallpaper else 0
+    pad_y = 10 if has_wallpaper else 0
 
-    proto: dict[str, Any] = {
-        "Version": 2,
-        "From": from_clause,
-        "Select": [
-            {**cat_expr, "Name": f"{cat_entity}.{cat_col}", "NativeReferenceName": _human_label(cat_col)},
-            {**measure_expr, "Name": f"{meas_entity}.{measure_name}", "NativeReferenceName": measure_name},
-        ],
+    if vtype == "card":
+        meas = slot["measure"]
+        # Leave space on the right for the KPI icon badge drawn on the PNG wallpaper
+        inner_w = max(100, w - (54 if has_wallpaper else 0))
+        single_visual = {
+            "visualType": "card",
+            "projections": {"Values": [{"queryRef": f"{safe_table}.{meas}"}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "f", "Entity": safe_table, "Type": 0}],
+                "Select": [
+                    {
+                        "Measure": {"Expression": {"SourceRef": {"Source": "f"}}, "Property": meas},
+                        "Name": f"{safe_table}.{meas}",
+                        "NativeReferenceName": meas,
+                    }
+                ],
+            },
+            "drillFilterOtherVisuals": True,
+            "objects": {
+                "labels": [{"properties": {"color": _pbi_solid_color(palette["kpi_value"]), "fontSize": _pbi_lit_num(24, "D")}}],
+                "categoryLabels": [{"properties": {"show": _pbi_lit_bool(True), "color": _pbi_solid_color(palette["muted_text"]), "fontSize": _pbi_lit_num(9, "D")}}],
+            },
+            "vcObjects": _vc_objects(meas, palette, has_wallpaper, show_title=False),
+        }
+        return _vc_shell(vname, x + (10 if has_wallpaper else 0), y + (10 if has_wallpaper else 0), inner_w, h - (14 if has_wallpaper else 0), z, single_visual)
+
+    if vtype == "combo":
+        cat_ent, cat_col = _parse_entity_col(slot["category"], safe_table)
+        col_meas = slot["column_measure"]
+        line_meas = slot["line_measure"]
+        title = slot.get("title") or f"{col_meas} & {line_meas} by {_human_label(cat_col)}"
+        same = cat_ent == safe_table
+        from_clause = [{"Name": "c", "Entity": cat_ent, "Type": 0}]
+        m_alias = "c"
+        if not same:
+            from_clause.append({"Name": "m", "Entity": safe_table, "Type": 0})
+            m_alias = "m"
+
+        cat_expr = {"Column": {"Expression": {"SourceRef": {"Source": "c"}}, "Property": cat_col}}
+        col_m_expr = {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": col_meas}}
+        line_m_expr = {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": line_meas}}
+
+        is_time = cat_ent == "DimDate"
+        single_visual = {
+            "visualType": "lineClusteredColumnComboChart",
+            "projections": {
+                "Category": [{"queryRef": f"{cat_ent}.{cat_col}", "active": True}],
+                "Y": [{"queryRef": f"{safe_table}.{col_meas}"}],
+                "Y2": [{"queryRef": f"{safe_table}.{line_meas}"}],
+            },
+            "prototypeQuery": {
+                "Version": 2,
+                "From": from_clause,
+                "Select": [
+                    {**cat_expr, "Name": f"{cat_ent}.{cat_col}", "NativeReferenceName": _human_label(cat_col)},
+                    {**col_m_expr, "Name": f"{safe_table}.{col_meas}", "NativeReferenceName": col_meas},
+                    {**line_m_expr, "Name": f"{safe_table}.{line_meas}", "NativeReferenceName": line_meas},
+                ],
+                "OrderBy": [{"Direction": 1 if is_time else 2, "Expression": cat_expr if is_time else col_m_expr}],
+            },
+            "drillFilterOtherVisuals": True,
+            "hasDefaultSort": True,
+            "objects": {
+                "lineStyles": [{"properties": {"strokeWidth": _pbi_lit_num(3, "D")}}],
+                "legend": [{"properties": {"show": _pbi_lit_bool(True)}}],
+            },
+            "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
+        }
+        return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual)
+
+    if vtype == "scatter":
+        det_ent, det_col = _parse_entity_col(slot["details"], safe_table)
+        x_meas = slot["x_measure"]
+        y_meas = slot["y_measure"]
+        size_meas = slot.get("size_measure")
+        title = slot.get("title") or f"{x_meas} vs {y_meas} by {_human_label(det_col)}"
+        same = det_ent == safe_table
+        from_clause = [{"Name": "c", "Entity": det_ent, "Type": 0}]
+        m_alias = "c" if same else "m"
+        if not same:
+            from_clause.append({"Name": "m", "Entity": safe_table, "Type": 0})
+
+        projections: dict[str, Any] = {
+            "Category": [{"queryRef": f"{det_ent}.{det_col}", "active": True}],
+            "X": [{"queryRef": f"{safe_table}.{x_meas}"}],
+            "Y": [{"queryRef": f"{safe_table}.{y_meas}"}],
+        }
+        selects: list[dict[str, Any]] = [
+            {"Column": {"Expression": {"SourceRef": {"Source": "c"}}, "Property": det_col}, "Name": f"{det_ent}.{det_col}", "NativeReferenceName": _human_label(det_col)},
+            {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": x_meas}, "Name": f"{safe_table}.{x_meas}", "NativeReferenceName": x_meas},
+            {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": y_meas}, "Name": f"{safe_table}.{y_meas}", "NativeReferenceName": y_meas},
+        ]
+        if size_meas:
+            projections["Size"] = [{"queryRef": f"{safe_table}.{size_meas}"}]
+            selects.append({"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": size_meas}, "Name": f"{safe_table}.{size_meas}", "NativeReferenceName": size_meas})
+
+        single_visual = {
+            "visualType": "scatterChart",
+            "projections": projections,
+            "prototypeQuery": {"Version": 2, "From": from_clause, "Select": selects},
+            "drillFilterOtherVisuals": True,
+            "objects": {"categoryLabels": [{"properties": {"show": _pbi_lit_bool(True)}}]},
+            "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
+        }
+        return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual)
+
+    if vtype == "treemap":
+        cat_ent, cat_col = _parse_entity_col(slot["category"], safe_table)
+        meas = slot["measure"]
+        title = slot.get("title") or f"{meas} Share by {_human_label(cat_col)}"
+        same = cat_ent == safe_table
+        from_clause = [{"Name": "c", "Entity": cat_ent, "Type": 0}]
+        m_alias = "c" if same else "m"
+        if not same:
+            from_clause.append({"Name": "m", "Entity": safe_table, "Type": 0})
+        meas_expr = {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": meas}}
+        single_visual = {
+            "visualType": "treemap",
+            "projections": {
+                "Group": [{"queryRef": f"{cat_ent}.{cat_col}", "active": True}],
+                "Values": [{"queryRef": f"{safe_table}.{meas}"}],
+            },
+            "prototypeQuery": {
+                "Version": 2,
+                "From": from_clause,
+                "Select": [
+                    {"Column": {"Expression": {"SourceRef": {"Source": "c"}}, "Property": cat_col}, "Name": f"{cat_ent}.{cat_col}", "NativeReferenceName": _human_label(cat_col)},
+                    {**meas_expr, "Name": f"{safe_table}.{meas}", "NativeReferenceName": meas},
+                ],
+                "OrderBy": [{"Direction": 2, "Expression": meas_expr}],
+            },
+            "drillFilterOtherVisuals": True,
+            "objects": {"labels": [{"properties": {"show": _pbi_lit_bool(True)}}]},
+            "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
+        }
+        return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual)
+
+    if vtype in {"matrix", "table"}:
+        dim_ent, dim_col = _parse_entity_col(slot.get("rows") or slot.get("category", ""), safe_table)
+        meas_list: list[str] = list(slot.get("measures") or [])
+        title = slot.get("title") or f"Performance Matrix by {_human_label(dim_col)}"
+        same = dim_ent == safe_table
+        from_clause = [{"Name": "t", "Entity": dim_ent, "Type": 0}]
+        m_alias = "t" if same else "m"
+        if not same:
+            from_clause.append({"Name": "m", "Entity": safe_table, "Type": 0})
+
+        selects = [
+            {"Column": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": dim_col}, "Name": f"{dim_ent}.{dim_col}", "NativeReferenceName": _human_label(dim_col)}
+        ]
+        for m in meas_list:
+            selects.append({"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": m}, "Name": f"{safe_table}.{m}", "NativeReferenceName": m})
+
+        proto: dict[str, Any] = {"Version": 2, "From": from_clause, "Select": selects}
+        if meas_list:
+            proto["OrderBy"] = [{"Direction": 2, "Expression": {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": meas_list[0]}}}]
+
+        if vtype == "matrix":
+            projections = {
+                "Rows": [{"queryRef": f"{dim_ent}.{dim_col}", "active": True}],
+                "Values": [{"queryRef": f"{safe_table}.{m}"} for m in meas_list],
+            }
+            pbi_type = "pivotTable"
+        else:
+            projections = {
+                "Values": [{"queryRef": f"{dim_ent}.{dim_col}"}] + [{"queryRef": f"{safe_table}.{m}"} for m in meas_list]
+            }
+            pbi_type = "tableEx"
+
+        single_visual = {
+            "visualType": pbi_type,
+            "projections": projections,
+            "prototypeQuery": proto,
+            "drillFilterOtherVisuals": True,
+            "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
+        }
+        return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual)
+
+    if vtype == "slicer":
+        col_ent, col_name = _parse_entity_col(slot["column"], safe_table)
+        title = slot.get("title") or f"Filter by {_human_label(col_name)}"
+        single_visual = {
+            "visualType": "slicer",
+            "projections": {"Values": [{"queryRef": f"{col_ent}.{col_name}", "active": True}]},
+            "prototypeQuery": {
+                "Version": 2,
+                "From": [{"Name": "s", "Entity": col_ent, "Type": 0}],
+                "Select": [
+                    {"Column": {"Expression": {"SourceRef": {"Source": "s"}}, "Property": col_name}, "Name": f"{col_ent}.{col_name}", "NativeReferenceName": _human_label(col_name)}
+                ],
+            },
+            "drillFilterOtherVisuals": True,
+            "objects": {
+                "data": [{"properties": {"mode": _pbi_lit_str("Basic")}}],
+                "general": [{"properties": {"orientation": _pbi_lit_num(1, "D")}}],
+            },
+            "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
+        }
+        return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual)
+
+    # Standard 1-category x 1-measure charts: bar, column, area, line, donut
+    type_map = {
+        "bar": "clusteredBarChart",
+        "column": "clusteredColumnChart",
+        "area": "areaChart",
+        "line": "lineChart",
+        "donut": "donutChart",
     }
+    pbi_vtype = type_map.get(vtype, "clusteredBarChart")
+    cat_ent, cat_col = _parse_entity_col(slot["category"], safe_table)
+    meas = slot["measure"]
+    title = slot.get("title") or f"{meas} by {_human_label(cat_col)}"
+    same = cat_ent == safe_table
+    from_clause = [{"Name": "c", "Entity": cat_ent, "Type": 0}]
+    m_alias = "c" if same else "m"
+    if not same:
+        from_clause.append({"Name": "m", "Entity": safe_table, "Type": 0})
 
-    if sort_desc_by_measure:
-        proto["OrderBy"] = [{"Direction": 2, "Expression": measure_expr}]
-    else:
-        proto["OrderBy"] = [{"Direction": 1, "Expression": cat_expr}]
+    cat_expr = {"Column": {"Expression": {"SourceRef": {"Source": "c"}}, "Property": cat_col}}
+    meas_expr = {"Measure": {"Expression": {"SourceRef": {"Source": m_alias}}, "Property": meas}}
+    is_time = cat_ent == "DimDate" or vtype in {"area", "line"}
 
     objects: dict[str, Any] = {}
-    if visual_type in {"clusteredBarChart", "clusteredColumnChart"}:
+    if pbi_vtype in {"clusteredBarChart", "clusteredColumnChart", "donutChart"}:
         objects["labels"] = [{"properties": {"show": _pbi_lit_bool(True)}}]
-    elif visual_type in {"lineChart", "areaChart"}:
+    elif pbi_vtype in {"lineChart", "areaChart"}:
         objects["lineStyles"] = [{"properties": {"strokeWidth": _pbi_lit_num(3, "D")}}]
-    elif visual_type == "donutChart":
-        objects["labels"] = [{"properties": {"show": _pbi_lit_bool(True)}}]
+
+    v_filters: list[dict[str, Any]] = []
+    if slot.get("top_n"):
+        v_filters.append(_make_top_n_filter(cat_ent, cat_col, safe_table, meas, int(slot["top_n"])))
 
     single_visual = {
-        "visualType": visual_type,
+        "visualType": pbi_vtype,
         "projections": {
-            "Category": [{"queryRef": f"{cat_entity}.{cat_col}", "active": True}],
-            "Y": [{"queryRef": f"{meas_entity}.{measure_name}"}],
+            "Category": [{"queryRef": f"{cat_ent}.{cat_col}", "active": True}],
+            "Y": [{"queryRef": f"{safe_table}.{meas}"}],
         },
-        "prototypeQuery": proto,
+        "prototypeQuery": {
+            "Version": 2,
+            "From": from_clause,
+            "Select": [
+                {**cat_expr, "Name": f"{cat_ent}.{cat_col}", "NativeReferenceName": _human_label(cat_col)},
+                {**meas_expr, "Name": f"{safe_table}.{meas}", "NativeReferenceName": meas},
+            ],
+            "OrderBy": [{"Direction": 1 if is_time else 2, "Expression": cat_expr if is_time else meas_expr}],
+        },
         "drillFilterOtherVisuals": True,
         "hasDefaultSort": True,
         "objects": objects,
-        "vcObjects": _legacy_vc_objects_card(title, palette, show_title=True),
+        "vcObjects": _vc_objects(title, palette, has_wallpaper, show_title=True),
     }
-    return _legacy_vc_base(name, x, y, width, height, z, single_visual)
+    return _vc_shell(vname, x + pad_x, y + pad_y, w - 2 * pad_x, h - 2 * pad_y, z, single_visual, filters=v_filters)
 
 
-def _legacy_slicer(
-    name: str,
-    title: str,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-    z: int,
-    entity: str,
-    col: str,
-    palette: dict[str, Any],
-) -> dict[str, Any]:
-    single_visual = {
-        "visualType": "slicer",
-        "projections": {"Values": [{"queryRef": f"{entity}.{col}", "active": True}]},
-        "prototypeQuery": {
-            "Version": 2,
-            "From": [{"Name": "s", "Entity": entity, "Type": 0}],
-            "Select": [
-                {
-                    "Column": {"Expression": {"SourceRef": {"Source": "s"}}, "Property": col},
-                    "Name": f"{entity}.{col}",
-                    "NativeReferenceName": _human_label(col),
-                }
-            ],
-        },
-        "drillFilterOtherVisuals": True,
-        "objects": {
-            "data": [{"properties": {"mode": _pbi_lit_str("Basic")}}],
-            "general": [{"properties": {"orientation": _pbi_lit_num(1, "D")}}],
-        },
-        "vcObjects": _legacy_vc_objects_card(title, palette, show_title=True),
-    }
-    return _legacy_vc_base(name, x, y, width, height, z, single_visual)
+def _build_default_pages_spec(
+    roles: dict[str, Any],
+    measures: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Smart cardinality-aware 2-page executive blueprint when no --spec is provided."""
+    has_date = roles["primary_date"] is not None
+    rich_cats = roles["rich_categorical_cols"]
+    binary_cats = roles["binary_categorical_cols"]
+    all_cats = roles["categorical_cols"]
 
+    primary_kpi = measures[0]["name"]
+    secondary_kpi = measures[2]["name"] if len(measures) > 2 else (measures[1]["name"] if len(measures) > 1 else primary_kpi)
+    third_kpi = measures[3]["name"] if len(measures) > 3 else secondary_kpi
 
-def _legacy_summary_table(
-    name: str,
-    title: str,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-    z: int,
-    entity: str,
-    dim_col: str,
-    measure_names: list[str],
-    palette: dict[str, Any],
-) -> dict[str, Any]:
-    projections = [{"queryRef": f"{entity}.{dim_col}"}] + [
-        {"queryRef": f"{entity}.{m}"} for m in measure_names
+    # Page 1: Executive Overview
+    p1_visuals: list[dict[str, Any]] = [
+        {"type": "card", "measure": m["name"], "icon": m.get("icon", "revenue")}
+        for m in measures[:4]
     ]
-    selects: list[dict[str, Any]] = [
-        {
-            "Column": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": dim_col},
-            "Name": f"{entity}.{dim_col}",
-            "NativeReferenceName": _human_label(dim_col),
-        }
-    ]
-    for m in measure_names:
-        selects.append(
-            {
-                "Measure": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": m},
-                "Name": f"{entity}.{m}",
-                "NativeReferenceName": m,
-            }
+
+    if has_date:
+        # Use Combo Chart if we have a rate/margin secondary metric, else smooth Area Chart
+        rate_measure = next(
+            (m["name"] for m in measures if "%" in m["format"] or "Avg " in m["name"]),
+            None,
         )
+        if rate_measure and rate_measure != primary_kpi:
+            p1_visuals.append({
+                "type": "combo",
+                "title": f"Monthly {primary_kpi} & {rate_measure}",
+                "category": "DimDate.YearMonth",
+                "column_measure": primary_kpi,
+                "line_measure": rate_measure,
+            })
+        else:
+            p1_visuals.append({
+                "type": "area",
+                "title": f"Monthly {primary_kpi} Trend",
+                "category": "DimDate.YearMonth",
+                "measure": primary_kpi,
+            })
 
-    proto: dict[str, Any] = {
-        "Version": 2,
-        "From": [{"Name": "t", "Entity": entity, "Type": 0}],
-        "Select": selects,
-    }
-    if measure_names:
-        proto["OrderBy"] = [
-            {
-                "Direction": 2,
-                "Expression": {
-                    "Measure": {"Expression": {"SourceRef": {"Source": "t"}}, "Property": measure_names[0]}
-                },
-            }
-        ]
+    # Prefer rich_cats (3..100 distinct values) for main Bar Chart — NEVER 2-value binary col if a rich col exists!
+    bar_cat = rich_cats[0] if rich_cats else (all_cats[0] if all_cats else None)
+    if bar_cat:
+        p1_visuals.append({
+            "type": "bar",
+            "title": f"Top 10 {_human_label(bar_cat)} by {primary_kpi}",
+            "category": bar_cat,
+            "measure": primary_kpi,
+            "top_n": 10,
+        })
 
-    single_visual = {
-        "visualType": "tableEx",
-        "projections": {"Values": projections},
-        "prototypeQuery": proto,
-        "drillFilterOtherVisuals": True,
-        "vcObjects": _legacy_vc_objects_card(title, palette, show_title=True),
-    }
-    return _legacy_vc_base(name, x, y, width, height, z, single_visual)
+    # Slicer prefers a distinct secondary/binary column
+    slicer_cat = (
+        rich_cats[1] if len(rich_cats) > 1
+        else (binary_cats[0] if binary_cats else bar_cat)
+    )
+    if slicer_cat:
+        p1_visuals.append({
+            "type": "slicer",
+            "title": f"Filter by {_human_label(slicer_cat)}",
+            "column": slicer_cat,
+        })
 
+    pages: list[dict[str, Any]] = [
+        {"name": "Executive Overview", "layout": "kpis_2charts_slicer", "visuals": p1_visuals}
+    ]
 
-# =====================================================================
-# Optional Modern PBIR Builders (--format pbir)
-# =====================================================================
+    # Page 2: Portfolio & Breakdown
+    if bar_cat:
+        p2_visuals: list[dict[str, Any]] = []
+        mix_cat = rich_cats[1] if len(rich_cats) > 1 else (binary_cats[0] if binary_cats else bar_cat)
 
-def _pbir_visual_card(name: str, x: int, y: int, width: int, height: int, z: int, entity: str, measure_name: str) -> dict[str, Any]:
-    return {
-        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/1.0.0/schema.json",
-        "name": name,
-        "position": {"x": x, "y": y, "z": z, "height": height, "width": width},
-        "visual": {
-            "visualType": "card",
-            "query": {
-                "queryState": {
-                    "Values": {
-                        "projections": [
-                            {
-                                "field": {
-                                    "Measure": {
-                                        "Expression": {"SourceRef": {"Entity": entity}},
-                                        "Property": measure_name,
-                                    }
-                                },
-                                "queryRef": f"{entity}.{measure_name}",
-                                "nativeQueryRef": measure_name,
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    }
+        if len(measures) >= 3:
+            p2_visuals.append({
+                "type": "scatter",
+                "title": f"{_human_label(bar_cat)} Portfolio: {primary_kpi} vs {third_kpi}",
+                "details": bar_cat,
+                "x_measure": primary_kpi,
+                "y_measure": third_kpi,
+                "size_measure": measures[1]["name"],
+            })
+        else:
+            p2_visuals.append({
+                "type": "donut",
+                "title": f"{primary_kpi} Share by {_human_label(mix_cat)}",
+                "category": mix_cat,
+                "measure": primary_kpi,
+            })
 
+        p2_visuals.append({
+            "type": "treemap" if mix_cat in rich_cats else "donut",
+            "title": f"{primary_kpi} Mix by {_human_label(mix_cat)}",
+            "category": mix_cat,
+            "measure": primary_kpi,
+        })
 
-def _pbir_visual_chart(
-    name: str,
-    visual_type: str,
-    x: int,
-    y: int,
-    width: int,
-    height: int,
-    z: int,
-    cat_entity: str,
-    cat_col: str,
-    meas_entity: str,
-    measure_name: str,
-) -> dict[str, Any]:
-    return {
-        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/1.0.0/schema.json",
-        "name": name,
-        "position": {"x": x, "y": y, "z": z, "height": height, "width": width},
-        "visual": {
-            "visualType": visual_type,
-            "query": {
-                "queryState": {
-                    "Category": {
-                        "projections": [
-                            {
-                                "field": {
-                                    "Column": {
-                                        "Expression": {"SourceRef": {"Entity": cat_entity}},
-                                        "Property": cat_col,
-                                    }
-                                },
-                                "queryRef": f"{cat_entity}.{cat_col}",
-                                "nativeQueryRef": _human_label(cat_col),
-                                "active": True,
-                            }
-                        ]
-                    },
-                    "Y": {
-                        "projections": [
-                            {
-                                "field": {
-                                    "Measure": {
-                                        "Expression": {"SourceRef": {"Entity": meas_entity}},
-                                        "Property": measure_name,
-                                    }
-                                },
-                                "queryRef": f"{meas_entity}.{measure_name}",
-                                "nativeQueryRef": measure_name,
-                            }
-                        ]
-                    },
-                }
-            },
-        },
-    }
+        p2_visuals.append({
+            "type": "matrix",
+            "title": f"{_human_label(bar_cat)} Performance Matrix",
+            "rows": bar_cat,
+            "measures": [m["name"] for m in measures[:4]],
+        })
 
+        pages.append({
+            "name": "Portfolio & Breakdown",
+            "layout": "top2_bottom1",
+            "visuals": p2_visuals,
+        })
 
-def _pbir_visual_slicer(name: str, x: int, y: int, width: int, height: int, z: int, entity: str, col: str) -> dict[str, Any]:
-    return {
-        "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/1.0.0/schema.json",
-        "name": name,
-        "position": {"x": x, "y": y, "z": z, "height": height, "width": width},
-        "visual": {
-            "visualType": "slicer",
-            "query": {
-                "queryState": {
-                    "Values": {
-                        "projections": [
-                            {
-                                "field": {
-                                    "Column": {
-                                        "Expression": {"SourceRef": {"Entity": entity}},
-                                        "Property": col,
-                                    }
-                                },
-                                "queryRef": f"{entity}.{col}",
-                                "nativeQueryRef": _human_label(col),
-                                "active": True,
-                            }
-                        ]
-                    }
-                }
-            },
-        },
-    }
+    return pages
 
 
 def _write_legacy_report(
     rep_dir: Path,
     safe_project: str,
     safe_table: str,
+    company_label: str,
     title: str,
     subtitle: str,
     palette_name: str,
     palette: dict[str, Any],
-    roles: dict[str, Any],
-    measures: list[dict[str, str]],
-) -> tuple[list[str], list[str]]:
-    """Write universally compatible PBIR-Legacy report.json + custom executive theme."""
+    pages_spec: list[dict[str, Any]],
+) -> tuple[list[str], list[str], list[str]]:
+    """Write universally compatible PBIR-Legacy report.json + 2x Retina PNG SaaS wallpapers + clickable nav."""
     reg_dir = rep_dir / "StaticResources" / "RegisteredResources"
     reg_dir.mkdir(parents=True, exist_ok=True)
-
-    theme_filename = "ExecutiveTheme.json"
-    theme_json = _build_custom_theme(f"{safe_project}_{palette_name}", palette)
-    (reg_dir / theme_filename).write_text(json.dumps(theme_json, indent=2), encoding="utf-8")
 
     (rep_dir / "definition.pbir").write_text(
         json.dumps(
@@ -1184,216 +1301,114 @@ def _write_legacy_report(
         encoding="utf-8",
     )
 
-    has_date = roles["primary_date"] is not None
-    primary_kpi = measures[0]["name"]
-    secondary_kpi = measures[2]["name"] if len(measures) > 2 else (measures[1]["name"] if len(measures) > 1 else primary_kpi)
-    colors = palette["data_colors"]
+    page_display_names = [str(p.get("name", f"Page {i + 1}")) for i, p in enumerate(pages_spec)]
+    page_ids = [_safe_identifier(n) + (f"_{i}" if i > 0 else "") for i, n in enumerate(page_display_names)]
+    nav_rects = sidebar_nav_rects(page_display_names)
 
-    # --- Page 1: Executive Overview ---
-    p1_visuals: list[dict[str, Any]] = []
+    registered_items: list[dict[str, Any]] = []
+    sections: list[dict[str, Any]] = []
     visuals_summary: list[str] = []
-    pages_summary: list[str] = ["Executive Overview"]
+    wallpapers_created: list[str] = []
 
-    p1_visuals.extend(_legacy_header_banner(title, subtitle, "Executive Overview", palette, z_start=0))
-    visuals_summary.append("headerBanner:Executive Overview")
+    for p_idx, page_def in enumerate(pages_spec):
+        p_id = page_ids[p_idx]
+        p_name = page_display_names[p_idx]
+        slots = _assign_page_slots(str(page_def.get("layout", "kpis_2charts_slicer")), list(page_def.get("visuals", [])))
 
-    card_measures = measures[:4]
-    card_w = 295
-    gap = 20
-    z = 10
-    for idx, m in enumerate(card_measures):
-        accent = colors[idx % len(colors)]
-        p1_visuals.extend(
-            _legacy_kpi_card(
-                name=f"kpi_card_{idx + 1}",
-                x=20 + idx * (card_w + gap),
-                y=92,
-                width=card_w,
-                height=112,
-                z=z,
-                entity=safe_table,
-                measure_name=m["name"],
-                palette=palette,
-                accent_color=accent,
-            )
+        bg_filename = f"bg_page_{p_idx}.png"
+        has_wallpaper = render_page_wallpaper(
+            output_png=reg_dir / bg_filename,
+            palette=palette,
+            company_label=company_label,
+            title=title,
+            subtitle=subtitle,
+            page_names=page_display_names,
+            active_page_idx=p_idx,
+            slots=slots,
         )
-        visuals_summary.append(f"card:{m['name']}")
-        z += 2
+        if has_wallpaper:
+            wallpapers_created.append(bg_filename)
+            registered_items.append({"name": bg_filename, "path": bg_filename, "type": 100})
 
-    if has_date:
-        p1_visuals.append(
-            _legacy_chart(
-                name="trend_area_chart",
-                visual_type="areaChart",
-                title=f"Monthly {primary_kpi} Trend",
-                x=20,
-                y=220,
-                width=610,
-                height=345,
-                z=z,
-                cat_entity="DimDate",
-                cat_col="YearMonth",
-                meas_entity=safe_table,
-                measure_name=primary_kpi,
-                palette=palette,
-                sort_desc_by_measure=False,
-            )
-        )
-        visuals_summary.append(f"areaChart:DimDate.YearMonth x {primary_kpi}")
-        z += 1
+        vc_list: list[dict[str, Any]] = []
 
-    if roles["categorical_cols"]:
-        top_cat = roles["categorical_cols"][0]
-        bar_x = 650 if has_date else 20
-        bar_w = 610 if has_date else 1240
-        p1_visuals.append(
-            _legacy_chart(
-                name="category_bar_chart",
-                visual_type="clusteredBarChart",
-                title=f"{primary_kpi} by {_human_label(top_cat)} (Ranked)",
-                x=bar_x,
-                y=220,
-                width=bar_w,
-                height=345,
-                z=z,
-                cat_entity=safe_table,
-                cat_col=top_cat,
-                meas_entity=safe_table,
-                measure_name=primary_kpi,
-                palette=palette,
-                sort_desc_by_measure=True,
-            )
-        )
-        visuals_summary.append(f"clusteredBarChart:{top_cat} x {primary_kpi} (DESC)")
-        z += 1
+        # Clickable transparent sidebar navigation buttons for switching pages
+        if has_wallpaper and len(page_ids) > 1:
+            for nav_r in nav_rects:
+                t_idx = nav_r["index"]
+                if t_idx == p_idx:
+                    continue
+                vc_list.append(
+                    _build_sidebar_nav_button(
+                        name=f"nav_btn_{p_idx}_to_{t_idx}",
+                        rect=nav_r,
+                        target_section_id=page_ids[t_idx],
+                        z=5 + t_idx,
+                    )
+                )
 
-        slicer_col = roles["categorical_cols"][1] if len(roles["categorical_cols"]) > 1 else top_cat
-        p1_visuals.append(
-            _legacy_slicer(
-                name="filter_slicer",
-                title=f"Filter by {_human_label(slicer_col)}",
-                x=20,
-                y=580,
-                width=1240,
-                height=122,
-                z=z,
-                entity=safe_table,
-                col=slicer_col,
-                palette=palette,
-            )
-        )
-        visuals_summary.append(f"slicer:{slicer_col}")
-        z += 1
+        for v_idx, slot in enumerate(slots):
+            vc_list.append(_build_visual_from_slot(slot, v_idx, safe_table, palette, has_wallpaper))
+            visuals_summary.append(f"{p_name}:{slot['type']}:{slot.get('title') or slot.get('measure') or slot.get('column', '')}")
 
-    page_bg_config = {
-        "objects": {
-            "background": [
-                {
-                    "properties": {
-                        "color": _pbi_solid_color(palette["canvas_bg"]),
-                        "transparency": _pbi_lit_num(0, "D"),
-                    }
+        if has_wallpaper:
+            page_config = {
+                "objects": {
+                    "background": [
+                        {
+                            "properties": {
+                                "image": {
+                                    "image": {
+                                        "name": _pbi_lit_str(bg_filename),
+                                        "url": {
+                                            "expr": {
+                                                "ResourcePackageItem": {
+                                                    "PackageName": "RegisteredResources",
+                                                    "PackageType": 1,
+                                                    "ItemName": bg_filename,
+                                                }
+                                            }
+                                        },
+                                        "scaling": _pbi_lit_str("Fit"),
+                                    }
+                                },
+                                "transparency": _pbi_lit_num(0, "D"),
+                            }
+                        }
+                    ]
                 }
-            ]
-        }
-    }
+            }
+        else:
+            page_config = {
+                "objects": {
+                    "background": [
+                        {
+                            "properties": {
+                                "color": _pbi_solid_color(palette["canvas_bg"]),
+                                "transparency": _pbi_lit_num(0, "D"),
+                            }
+                        }
+                    ]
+                }
+            }
 
-    sections: list[dict[str, Any]] = [
-        {
-            "id": 0,
-            "name": "ExecutiveOverview",
-            "displayName": "Executive Overview",
+        sections.append({
+            "id": p_idx,
+            "name": p_id,
+            "displayName": p_name,
             "displayOption": 1,
             "width": 1280,
             "height": 720,
-            "ordinal": 0,
+            "ordinal": p_idx,
             "filters": "[]",
-            "config": json.dumps(page_bg_config),
-            "visualContainers": p1_visuals,
-        }
-    ]
+            "config": json.dumps(page_config),
+            "visualContainers": vc_list,
+        })
 
-    # --- Page 2: Deep-Dive Breakdown (auto-built when categories exist) ---
-    if roles["categorical_cols"]:
-        p2_visuals: list[dict[str, Any]] = []
-        pages_summary.append("Deep-Dive Breakdown")
-        p2_visuals.extend(_legacy_header_banner(title, subtitle, "Deep-Dive Breakdown", palette, z_start=0))
-
-        cat_primary = roles["categorical_cols"][0]
-        cat_secondary = roles["categorical_cols"][1] if len(roles["categorical_cols"]) > 1 else cat_primary
-
-        p2_visuals.append(
-            _legacy_chart(
-                name="mix_donut_chart",
-                visual_type="donutChart",
-                title=f"{primary_kpi} Share by {_human_label(cat_secondary)}",
-                x=20,
-                y=92,
-                width=610,
-                height=295,
-                z=10,
-                cat_entity=safe_table,
-                cat_col=cat_secondary,
-                meas_entity=safe_table,
-                measure_name=primary_kpi,
-                palette=palette,
-                sort_desc_by_measure=True,
-            )
-        )
-        visuals_summary.append(f"donutChart:{cat_secondary} x {primary_kpi}")
-
-        p2_visuals.append(
-            _legacy_chart(
-                name="secondary_col_chart",
-                visual_type="clusteredColumnChart",
-                title=f"{secondary_kpi} by {_human_label(cat_primary)}",
-                x=650,
-                y=92,
-                width=610,
-                height=295,
-                z=11,
-                cat_entity=safe_table,
-                cat_col=cat_primary,
-                meas_entity=safe_table,
-                measure_name=secondary_kpi,
-                palette=palette,
-                sort_desc_by_measure=True,
-            )
-        )
-        visuals_summary.append(f"clusteredColumnChart:{cat_primary} x {secondary_kpi}")
-
-        table_measures = [m["name"] for m in measures[:4]]
-        p2_visuals.append(
-            _legacy_summary_table(
-                name="executive_detail_table",
-                title=f"Performance Matrix by {_human_label(cat_primary)}",
-                x=20,
-                y=402,
-                width=1240,
-                height=300,
-                z=12,
-                entity=safe_table,
-                dim_col=cat_primary,
-                measure_names=table_measures,
-                palette=palette,
-            )
-        )
-        visuals_summary.append(f"tableEx:{cat_primary}")
-
-        sections.append(
-            {
-                "id": 1,
-                "name": "DeepDiveBreakdown",
-                "displayName": "Deep-Dive Breakdown",
-                "displayOption": 1,
-                "width": 1280,
-                "height": 720,
-                "ordinal": 1,
-                "filters": "[]",
-                "config": json.dumps(page_bg_config),
-                "visualContainers": p2_visuals,
-            }
-        )
+    theme_filename = "ExecutiveTheme.json"
+    theme_json = _build_custom_theme(f"{safe_project}_{palette_name}", palette, has_wallpaper=bool(wallpapers_created))
+    (reg_dir / theme_filename).write_text(json.dumps(theme_json, indent=2), encoding="utf-8")
+    registered_items.insert(0, {"name": theme_filename, "path": theme_filename, "type": 202})
 
     report_config = {
         "version": "5.55",
@@ -1426,7 +1441,7 @@ def _write_legacy_report(
             {
                 "resourcePackage": {
                     "disabled": False,
-                    "items": [{"name": theme_filename, "path": theme_filename, "type": 202}],
+                    "items": registered_items,
                     "name": "RegisteredResources",
                     "type": 1,
                 }
@@ -1436,7 +1451,7 @@ def _write_legacy_report(
     }
 
     (rep_dir / "report.json").write_text(json.dumps(report_payload, indent=2), encoding="utf-8")
-    return pages_summary, visuals_summary
+    return page_display_names, visuals_summary, wallpapers_created
 
 
 def _write_pbir_report(
@@ -1446,7 +1461,7 @@ def _write_pbir_report(
     roles: dict[str, Any],
     measures: list[dict[str, str]],
 ) -> tuple[list[str], list[str]]:
-    """Write optional modern PBIR folder format (--format pbir)."""
+    """Optional modern PBIR folder format (--format pbir)."""
     rep_def = rep_dir / "definition"
     page_id = "ExecutiveOverview"
     page_dir = rep_def / "pages" / page_id
@@ -1465,108 +1480,62 @@ def _write_pbir_report(
         encoding="utf-8",
     )
     (rep_def / "version.json").write_text(
-        json.dumps(
-            {
-                "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/versionMetadata/1.0.0/schema.json",
-                "version": "1.0.0",
-            },
-            indent=2,
-        ),
+        json.dumps({"$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/versionMetadata/1.0.0/schema.json", "version": "1.0.0"}, indent=2),
         encoding="utf-8",
     )
     (rep_def / "report.json").write_text(
         json.dumps(
             {
                 "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/report/1.0.0/schema.json",
-                "themeCollection": {
-                    "baseTheme": {"name": "CY24SU06", "reportVersionAtImport": "5.55", "type": "SharedResources"}
-                },
-                "resourcePackages": [
-                    {
-                        "name": "SharedResources",
-                        "type": "SharedResources",
-                        "items": [{"name": "CY24SU06", "path": "BaseThemes/CY24SU06.json", "type": "BaseTheme"}],
-                    }
-                ],
+                "themeCollection": {"baseTheme": {"name": "CY24SU06", "reportVersionAtImport": "5.55", "type": "SharedResources"}},
+                "resourcePackages": [{"name": "SharedResources", "type": "SharedResources", "items": [{"name": "CY24SU06", "path": "BaseThemes/CY24SU06.json", "type": "BaseTheme"}]}],
             },
             indent=2,
         ),
         encoding="utf-8",
     )
     (rep_def / "pages" / "pages.json").write_text(
-        json.dumps(
-            {
-                "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/pagesMetadata/1.0.0/schema.json",
-                "pageOrder": [page_id],
-                "activePageName": page_id,
-            },
-            indent=2,
-        ),
+        json.dumps({"$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/pagesMetadata/1.0.0/schema.json", "pageOrder": [page_id], "activePageName": page_id}, indent=2),
         encoding="utf-8",
     )
     (page_dir / "page.json").write_text(
-        json.dumps(
-            {
-                "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/1.0.0/schema.json",
-                "name": page_id,
-                "displayName": "Executive Overview",
-                "displayOption": "FitToPage",
-                "height": 720,
-                "width": 1280,
-            },
-            indent=2,
-        ),
+        json.dumps({"$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/1.0.0/schema.json", "name": page_id, "displayName": "Executive Overview", "displayOption": "FitToPage", "height": 720, "width": 1280}, indent=2),
         encoding="utf-8",
     )
 
-    has_date = roles["primary_date"] is not None
-    primary_kpi = measures[0]["name"]
     visuals_summary: list[str] = []
-
-    card_measures = measures[:4]
-    for idx, m in enumerate(card_measures):
+    for idx, m in enumerate(measures[:4]):
         vid = f"kpi_card_{idx + 1}"
         vdir = visuals_dir / vid
         vdir.mkdir(parents=True, exist_ok=True)
         (vdir / "visual.json").write_text(
-            json.dumps(_pbir_visual_card(vid, 20 + idx * 310, 20, 290, 130, idx, safe_table, m["name"]), indent=2),
+            json.dumps(
+                {
+                    "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/1.0.0/schema.json",
+                    "name": vid,
+                    "position": {"x": 20 + idx * 310, "y": 20, "z": idx, "height": 130, "width": 290},
+                    "visual": {
+                        "visualType": "card",
+                        "query": {
+                            "queryState": {
+                                "Values": {
+                                    "projections": [
+                                        {
+                                            "field": {"Measure": {"Expression": {"SourceRef": {"Entity": safe_table}}, "Property": m["name"]}},
+                                            "queryRef": f"{safe_table}.{m['name']}",
+                                            "nativeQueryRef": m["name"],
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                    },
+                },
+                indent=2,
+            ),
             encoding="utf-8",
         )
         visuals_summary.append(f"card:{m['name']}")
-
-    z_idx = len(card_measures)
-    if has_date:
-        vid = "trend_area_chart"
-        vdir = visuals_dir / vid
-        vdir.mkdir(parents=True, exist_ok=True)
-        (vdir / "visual.json").write_text(
-            json.dumps(_pbir_visual_chart(vid, "areaChart", 20, 170, 610, 340, z_idx, "DimDate", "YearMonth", safe_table, primary_kpi), indent=2),
-            encoding="utf-8",
-        )
-        visuals_summary.append(f"areaChart:DimDate.YearMonth x {primary_kpi}")
-        z_idx += 1
-
-    if roles["categorical_cols"]:
-        top_cat = roles["categorical_cols"][0]
-        vid = "category_bar_chart"
-        vdir = visuals_dir / vid
-        vdir.mkdir(parents=True, exist_ok=True)
-        (vdir / "visual.json").write_text(
-            json.dumps(_pbir_visual_chart(vid, "clusteredBarChart", 650 if has_date else 20, 170, 610 if has_date else 1240, 340, z_idx, safe_table, top_cat, safe_table, primary_kpi), indent=2),
-            encoding="utf-8",
-        )
-        visuals_summary.append(f"clusteredBarChart:{top_cat} x {primary_kpi}")
-        z_idx += 1
-
-        slicer_col = roles["categorical_cols"][1] if len(roles["categorical_cols"]) > 1 else top_cat
-        vid = "filter_slicer"
-        vdir = visuals_dir / vid
-        vdir.mkdir(parents=True, exist_ok=True)
-        (vdir / "visual.json").write_text(
-            json.dumps(_pbir_visual_slicer(vid, 20, 530, 1240, 165, z_idx, safe_table, slicer_col), indent=2),
-            encoding="utf-8",
-        )
-        visuals_summary.append(f"slicer:{slicer_col}")
 
     return ["Executive Overview"], visuals_summary
 
@@ -1580,9 +1549,12 @@ def generate_pbip_project(
     title: str = "",
     subtitle: str = "Commercial Performance, Category Mix & Trend Intelligence",
     palette: str = "corporate",
+    header_color: str = "",
+    accent_color: str = "",
+    spec_path: str = "",
     report_format: str = "legacy",
 ) -> dict[str, Any]:
-    """Generate a polished Power BI Desktop Project (.pbip + TMDL + PBIR-Legacy/PBIR) from a cleaned CSV."""
+    """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + Retina PNG Wallpaper)."""
     src = Path(csv_path)
     if not src.exists():
         return {"error": f"CSV file not found: {csv_path}"}
@@ -1591,38 +1563,63 @@ def generate_pbip_project(
     if df.empty or len(df.columns) == 0:
         return {"error": f"CSV file has no columns or rows: {csv_path}"}
 
-    palette_key = palette.lower().strip()
+    spec: dict[str, Any] = {}
+    if spec_path:
+        sp = Path(spec_path)
+        if not sp.exists():
+            return {"error": f"Spec JSON not found: {spec_path}"}
+        spec = json.loads(sp.read_text(encoding="utf-8"))
+
+    eff_company = company or str(spec.get("company", ""))
+    eff_title = title or str(spec.get("title", ""))
+    eff_subtitle = str(spec.get("subtitle", subtitle)) if spec.get("subtitle") else subtitle
+    palette_key = (str(spec.get("palette", palette)) or "corporate").lower().strip()
     if palette_key not in PALETTES:
         palette_key = "corporate"
-    palette_cfg = PALETTES[palette_key]
+
+    palette_cfg = {**PALETTES[palette_key], "data_colors": list(PALETTES[palette_key]["data_colors"])}
+    eff_header = header_color or str(spec.get("header_color", ""))
+    eff_accent = accent_color or str(spec.get("accent_color", ""))
+    if eff_header.startswith("#"):
+        palette_cfg["header_bg"] = eff_header
+    if eff_accent.startswith("#"):
+        palette_cfg["accent"] = eff_accent
+        palette_cfg["data_colors"][0] = eff_accent
 
     fmt = report_format.lower().strip()
     if fmt not in {"legacy", "pbir"}:
         fmt = "legacy"
 
     safe_project = _safe_identifier(project_name)
-    safe_table = _safe_identifier(table_name)
-    display_title = title.strip() or (
-        f"{company.strip()} — Executive Analytics Dashboard"
-        if company.strip()
-        else f"{_human_label(safe_project)}"
+    safe_table = _safe_identifier(str(spec.get("table_name", table_name)))
+    display_title = eff_title.strip() or (
+        f"{eff_company.strip()} — Executive Analytics Dashboard"
+        if eff_company.strip()
+        else _human_label(safe_project)
     )
+    company_short = eff_company.strip() or _human_label(safe_project).split()[0]
 
     out_root = Path(output_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
     roles = _detect_schema_roles(df)
-    measures = _build_measures(safe_table, roles["additive_cols"], roles["rate_or_score_cols"])
+    auto_measures = _build_auto_measures(safe_table, roles["additive_cols"], roles["rate_or_score_cols"])
+    measures = _merge_measures(auto_measures, spec.get("measures"))
     has_date = roles["primary_date"] is not None
 
     # 1. Root .pbip pointer
     pbip_file = out_root / f"{safe_project}.pbip"
-    pbip_payload = {
-        "version": "1.0",
-        "artifacts": [{"report": {"path": f"{safe_project}.Report"}}],
-        "settings": {"enableAutoRecovery": True},
-    }
-    pbip_file.write_text(json.dumps(pbip_payload, indent=2), encoding="utf-8")
+    pbip_file.write_text(
+        json.dumps(
+            {
+                "version": "1.0",
+                "artifacts": [{"report": {"path": f"{safe_project}.Report"}}],
+                "settings": {"enableAutoRecovery": True},
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     # 2. Semantic Model (TMDL)
     sm_dir = out_root / f"{safe_project}.SemanticModel"
@@ -1643,7 +1640,6 @@ def generate_pbip_project(
         ),
         encoding="utf-8",
     )
-
     (sm_dir / "definition.pbism").write_text(
         json.dumps(
             {
@@ -1655,7 +1651,6 @@ def generate_pbip_project(
         ),
         encoding="utf-8",
     )
-
     (sm_def / "database.tmdl").write_text("database\n\tcompatibilityLevel: 1567\n", encoding="utf-8")
 
     model_lines = [
@@ -1686,16 +1681,16 @@ def generate_pbip_project(
     if has_date:
         date_col = roles["primary_date"]
         (sm_tables / "DimDate.tmdl").write_text(_render_dim_date_tmdl(safe_table, date_col), encoding="utf-8")
-        rel_tmdl = "\n".join(
-            [
+        (sm_def / "relationships.tmdl").write_text(
+            "\n".join([
                 f"relationship {_new_guid()}",
                 f"\tfromColumn: {_tmdl_quote(safe_table)}.{_tmdl_quote(date_col)}",
                 "\ttoColumn: DimDate.Date",
                 "\tcrossFilteringBehavior: oneDirection",
                 "",
-            ]
+            ]),
+            encoding="utf-8",
         )
-        (sm_def / "relationships.tmdl").write_text(rel_tmdl, encoding="utf-8")
 
     # 3. Report (.Report/)
     rep_dir = out_root / f"{safe_project}.Report"
@@ -1713,17 +1708,19 @@ def generate_pbip_project(
         encoding="utf-8",
     )
 
+    wallpapers: list[str] = []
     if fmt == "legacy":
-        pages_created, visuals_created = _write_legacy_report(
+        pages_spec = spec.get("pages") or _build_default_pages_spec(roles, measures)
+        pages_created, visuals_created, wallpapers = _write_legacy_report(
             rep_dir=rep_dir,
             safe_project=safe_project,
             safe_table=safe_table,
+            company_label=company_short,
             title=display_title,
-            subtitle=subtitle,
+            subtitle=eff_subtitle,
             palette_name=palette_key,
             palette=palette_cfg,
-            roles=roles,
-            measures=measures,
+            pages_spec=pages_spec,
         )
     else:
         pages_created, visuals_created = _write_pbir_report(
@@ -1737,9 +1734,9 @@ def generate_pbip_project(
     guide_path = out_root / "HOW_TO_OPEN_IN_POWER_BI.md"
     guide_path.write_text(
         f"# How to Open `{safe_project}.pbip` in Power BI Desktop\n\n"
-        f"1. Double-click **`{safe_project}.pbip`** to open directly in **Power BI Desktop** (no preview toggles required for default `legacy` format!).\n"
+        f"1. Double-click **`{safe_project}.pbip`** to open directly in **Power BI Desktop** (no preview flags needed!).\n"
         f"2. Click **Refresh** on the Home ribbon to load `{src.name}` into the semantic model.\n"
-        f"3. Explore both pages (**{'**, **'.join(pages_created)}**) with the custom `{palette_key}` executive theme.\n"
+        f"3. Use the **left SaaS navigation sidebar** (Ctrl+Click in Desktop, single click in Service) to switch across **{'**, **'.join(pages_created)}**.\n"
         f"4. *(Optional)* Use **File → Save As** to export a single-file `.pbix` for sharing.\n",
         encoding="utf-8",
     )
@@ -1753,6 +1750,7 @@ def generate_pbip_project(
         "semantic_model_dir": str(sm_dir.resolve()),
         "report_dir": str(rep_dir.resolve()),
         "guide_file": str(guide_path.resolve()),
+        "wallpapers": wallpapers,
         "tables": [safe_table, "DimDate"] if has_date else [safe_table],
         "measures": [m["name"] for m in measures],
         "pages": pages_created,
@@ -1762,32 +1760,20 @@ def generate_pbip_project(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a polished Power BI Desktop Project (.pbip) from a cleaned CSV."
+        description="Generate a SaaS-grade Power BI Desktop Project (.pbip) from a cleaned CSV."
     )
     parser.add_argument("--csv", required=True, help="Path to the cleaned CSV dataset")
     parser.add_argument("--output", default="analysis/powerbi", help="Output folder for the .pbip project")
     parser.add_argument("--name", default="Executive_Dashboard", help="Power BI project display name")
     parser.add_argument("--table", default="FactData", help="Fact table name inside the semantic model")
-    parser.add_argument("--company", default="", help="Company or brand name for the executive header banner")
-    parser.add_argument("--title", default="", help="Custom dashboard header title (overrides company default)")
-    parser.add_argument(
-        "--subtitle",
-        default="Commercial Performance, Category Mix & Trend Intelligence",
-        help="Subtitle displayed beneath the header title",
-    )
-    parser.add_argument(
-        "--palette",
-        choices=sorted(PALETTES.keys()),
-        default="corporate",
-        help="Executive color palette matching the company/domain",
-    )
-    parser.add_argument(
-        "--format",
-        dest="report_format",
-        choices=["legacy", "pbir"],
-        default="legacy",
-        help="Report format: 'legacy' (default, zero preview flags) or 'pbir'",
-    )
+    parser.add_argument("--spec", default="", help="Optional dashboard_spec.json blueprint for custom storytelling")
+    parser.add_argument("--company", default="", help="Company or brand name for the sidebar & header")
+    parser.add_argument("--title", default="", help="Custom dashboard header title")
+    parser.add_argument("--subtitle", default="Commercial Performance, Category Mix & Trend Intelligence", help="Header subtitle")
+    parser.add_argument("--palette", choices=sorted(PALETTES.keys()), default="corporate", help="Industry color palette")
+    parser.add_argument("--header-color", default="", help="Optional custom brand hex for sidebar/header (e.g. #111827)")
+    parser.add_argument("--accent-color", default="", help="Optional custom brand hex for primary accent (e.g. #E11D48)")
+    parser.add_argument("--format", dest="report_format", choices=["legacy", "pbir"], default="legacy", help="Report format")
     args = parser.parse_args()
 
     result = generate_pbip_project(
@@ -1799,6 +1785,9 @@ def main() -> None:
         title=args.title,
         subtitle=args.subtitle,
         palette=args.palette,
+        header_color=args.header_color,
+        accent_color=args.accent_color,
+        spec_path=args.spec,
         report_format=args.report_format,
     )
     if "error" in result:

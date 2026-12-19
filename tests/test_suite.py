@@ -229,7 +229,8 @@ class TestPowerBiPbipGenerator:
         assert res["format"] == "legacy"
         assert res["palette"] == "ecommerce"
         assert "Olist" in res["title"]
-        assert res["pages"] == ["Executive Overview", "Deep-Dive Breakdown"]
+        assert res["pages"] == ["Executive Overview", "Portfolio & Breakdown"]
+        assert res["wallpapers"] == ["bg_page_0.png", "bg_page_1.png"]
 
         pbip_file = Path(res["pbip_file"])
         assert pbip_file.exists()
@@ -253,42 +254,61 @@ class TestPowerBiPbipGenerator:
         assert "Csv.Document(File.Contents(" in fact_tmdl
         assert "DIVIDE(" in fact_tmdl
 
-        # PBIR-Legacy report.json + RegisteredResources custom theme checks
+        # PBIR-Legacy report.json + RegisteredResources custom theme & 2x Retina PNG wallpapers
         rep = out_dir / "Sales_Dashboard.Report"
         pbir = json.loads((rep / "definition.pbir").read_text(encoding="utf-8"))
         assert pbir["version"] == "1.0"
         assert pbir["datasetReference"]["byPath"]["path"] == "../Sales_Dashboard.SemanticModel"
 
-        theme_path = rep / "StaticResources" / "RegisteredResources" / "ExecutiveTheme.json"
+        reg = rep / "StaticResources" / "RegisteredResources"
+        theme_path = reg / "ExecutiveTheme.json"
         assert theme_path.exists()
         theme_data = json.loads(theme_path.read_text(encoding="utf-8"))
         assert theme_data["dataColors"][0] == "#EA580C"
 
+        from PIL import Image  # noqa: E402
+
+        bg0 = reg / "bg_page_0.png"
+        bg1 = reg / "bg_page_1.png"
+        assert bg0.exists() and bg1.exists()
+        assert Image.open(bg0).size == (2560, 1440)
+
         report_json = json.loads((rep / "report.json").read_text(encoding="utf-8"))
         assert len(report_json["sections"]) == 2
+        p1_bg_cfg = json.loads(report_json["sections"][0]["config"])
+        assert p1_bg_cfg["objects"]["background"][0]["properties"]["image"]["image"]["url"]["expr"]["ResourcePackageItem"]["ItemName"] == "bg_page_0.png"
+
         p1_containers = report_json["sections"][0]["visualContainers"]
-        assert len(p1_containers) >= 8  # header + accent + KPI cards/accents + charts + slicer
-        # Verify descending sort (Direction: 2) on ranked bar chart & header branding
         parsed_configs = [json.loads(vc["config"]) for vc in p1_containers]
-        bar_cfg = next(c for c in parsed_configs if c["singleVisual"]["visualType"] == "clusteredBarChart")
+        # Verify descending sort (Direction: 2) on ranked Top-10 bar chart
+        bar_vc = next(vc for vc in p1_containers if json.loads(vc["config"])["singleVisual"]["visualType"] == "clusteredBarChart")
+        bar_cfg = json.loads(bar_vc["config"])
         assert bar_cfg["singleVisual"]["prototypeQuery"]["OrderBy"][0]["Direction"] == 2
-        header_cfg = next(c for c in parsed_configs if c["name"].startswith("header_banner"))
-        assert "Olist" in json.dumps(header_cfg)
+        assert "TopN" in bar_vc["filters"]
+        # Verify clickable sidebar PageNavigation actionButton exists
+        nav_btns = [c for c in parsed_configs if c["singleVisual"]["visualType"] == "actionButton"]
+        assert len(nav_btns) == 1
+        assert nav_btns[0]["singleVisual"]["vcObjects"]["visualLink"][0]["properties"]["type"]["expr"]["Literal"]["Value"] == "'PageNavigation'"
+        # Verify Page 2 has scatterChart, treemap/donut, and pivotTable matrix
+        p2_types = {json.loads(vc["config"])["singleVisual"]["visualType"] for vc in report_json["sections"][1]["visualContainers"]}
+        assert "scatterChart" in p2_types
+        assert "pivotTable" in p2_types
         assert (out_dir / "HOW_TO_OPEN_IN_POWER_BI.md").exists()
 
-    def test_kpi_priority_excludes_pct_and_ratio_from_sum_and_cost(self, tmp_path: Path) -> None:
+    def test_kpi_priority_and_cardinality_and_no_fake_margin_from_freight(self, tmp_path: Path) -> None:
         from pbip_builder import generate_pbip_project  # noqa: E402
 
         csv_path = tmp_path / "olist_like.csv"
         pd.DataFrame(
             {
-                "order_date": ["2017-01-15", "2018-01-20", "2018-06-10"],
-                "category": ["electronics", "health_beauty", "watches"],
-                "freight_ratio_pct": [12.5, 8.3, 15.1],
-                "late_delivery_rate": [0.08, 0.05, 0.11],
-                "review_score": [4.5, 4.8, 3.9],
-                "net_revenue": [1200.0, 850.0, 2100.0],
-                "freight_value": [120.0, 60.0, 240.0],
+                "order_date": ["2017-01-15", "2018-01-20", "2018-06-10", "2018-08-01"],
+                "buyer_segment": ["One-Time", "Repeat", "One-Time", "One-Time"],
+                "category": ["electronics", "health_beauty", "watches", "furniture"],
+                "freight_ratio_pct": [12.5, 8.3, 15.1, 9.0],
+                "late_delivery_rate": [0.08, 0.05, 0.11, 0.04],
+                "review_score": [4.5, 4.8, 3.9, 4.2],
+                "net_revenue": [1200.0, 850.0, 2100.0, 1500.0],
+                "freight_value": [120.0, 60.0, 240.0, 130.0],
             }
         ).to_csv(csv_path, index=False)
 
@@ -297,6 +317,11 @@ class TestPowerBiPbipGenerator:
         assert res["status"] == "success"
         # Tier 0 net_revenue MUST beat alphabetical freight_ratio_pct!
         assert res["measures"][0] == "Total Net Revenue"
+        # Freight MUST NOT create a fake Gross Margin % measure!
+        assert "Gross Margin %" not in res["measures"]
+        assert "Freight % of Revenue" in res["measures"]
+        # Main bar chart MUST pick rich 4-value `category`, NOT binary 2-value `buyer_segment`!
+        assert any("bar:Top 10 Category" in v for v in res["visuals"])
 
         fact_tmdl = (out_dir / "Olist_BI.SemanticModel" / "definition" / "tables" / "FactOrders.tmdl").read_text(
             encoding="utf-8"
@@ -305,6 +330,90 @@ class TestPowerBiPbipGenerator:
         assert "SUM(FactOrders[late_delivery_rate])" not in fact_tmdl
         assert "SUM(FactOrders[freight_value])" in fact_tmdl
         assert "AVERAGE(FactOrders[review_score])" in fact_tmdl
+
+    def test_custom_dashboard_spec_json_blueprint(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        spec_file = tmp_path / "dashboard_spec.json"
+        spec_file.write_text(
+            json.dumps(
+                {
+                    "company": "FinPulse",
+                    "title": "FinPulse — Executive Risk & Revenue",
+                    "subtitle": "Custom Blueprint Storytelling",
+                    "palette": "fintech",
+                    "accent_color": "#E11D48",
+                    "measures": [
+                        {"name": "Net GMV", "expression": "SUM(FactData[gross_amount])", "format": "#,0.00", "icon": "revenue"},
+                        {"name": "Order Volume", "expression": "COUNTROWS(FactData)", "format": "#,0", "icon": "orders"},
+                    ],
+                    "pages": [
+                        {
+                            "name": "Executive Pulse",
+                            "layout": "kpis_2charts_slicer",
+                            "visuals": [
+                                {"type": "card", "measure": "Net GMV", "icon": "revenue"},
+                                {"type": "card", "measure": "Order Volume", "icon": "orders"},
+                                {
+                                    "type": "combo",
+                                    "title": "Monthly GMV & Orders",
+                                    "category": "DimDate.YearMonth",
+                                    "column_measure": "Net GMV",
+                                    "line_measure": "Order Volume",
+                                },
+                                {
+                                    "type": "bar",
+                                    "title": "Top 5 Categories",
+                                    "category": "category",
+                                    "measure": "Net GMV",
+                                    "top_n": 5,
+                                },
+                                {"type": "slicer", "title": "Region", "column": "region"},
+                            ],
+                        },
+                        {
+                            "name": "Portfolio Risk",
+                            "layout": "2x2",
+                            "visuals": [
+                                {
+                                    "type": "scatter",
+                                    "title": "Category GMV vs Volume",
+                                    "details": "category",
+                                    "x_measure": "Net GMV",
+                                    "y_measure": "Order Volume",
+                                },
+                                {"type": "treemap", "title": "Region Mix", "category": "region", "measure": "Net GMV"},
+                                {"type": "column", "title": "GMV by Status", "category": "order_status", "measure": "Net GMV"},
+                                {
+                                    "type": "matrix",
+                                    "title": "Category Scorecard",
+                                    "rows": "category",
+                                    "measures": ["Net GMV", "Order Volume"],
+                                },
+                            ],
+                        },
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        out_dir = tmp_path / "spec_pbi"
+        res = generate_pbip_project(str(SAMPLE_CSV), str(out_dir), project_name="FinPulse_BI", spec_path=str(spec_file))
+        assert res["status"] == "success"
+        assert res["pages"] == ["Executive Pulse", "Portfolio Risk"]
+        assert "Net GMV" in res["measures"]
+        theme = json.loads(
+            (out_dir / "FinPulse_BI.Report" / "StaticResources" / "RegisteredResources" / "ExecutiveTheme.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert theme["tableAccent"] == "#E11D48"
+        report_json = json.loads((out_dir / "FinPulse_BI.Report" / "report.json").read_text(encoding="utf-8"))
+        p1_types = {json.loads(vc["config"])["singleVisual"]["visualType"] for vc in report_json["sections"][0]["visualContainers"]}
+        p2_types = {json.loads(vc["config"])["singleVisual"]["visualType"] for vc in report_json["sections"][1]["visualContainers"]}
+        assert "lineClusteredColumnComboChart" in p1_types
+        assert {"scatterChart", "treemap", "clusteredColumnChart", "pivotTable"} <= p2_types
 
     def test_optional_pbir_format_flag_works(self, tmp_path: Path) -> None:
         from pbip_builder import generate_pbip_project  # noqa: E402
@@ -369,6 +478,8 @@ class TestSkillValidation:
         assert (target / "data-prep-etl" / "references" / "metrics.yaml").exists()
         assert (target / "data-prep-etl" / "scripts" / "data_tools.py").exists()
         assert (target / "viz-bi-excel" / "scripts" / "generate_pbip.py").exists()
+        assert (target / "viz-bi-excel" / "scripts" / "canvas_designer.py").exists()
+        assert (target / "viz-bi-excel" / "references" / "visual_design_guide.md").exists()
         assert (target / "analysis-auditor" / "scripts" / "audit_report.py").exists()
 
     def test_isolated_npx_skills_bundle_runs_standalone(self, tmp_path: Path) -> None:

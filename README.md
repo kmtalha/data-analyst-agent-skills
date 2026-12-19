@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Skills-6%20Modular%20Agents-22D3EE.svg" alt="6 Modular Agent Skills" />
   <img src="https://img.shields.io/badge/MCP%20Tools-5%20Local%20Tools-6366F1.svg" alt="5 Local MCP Tools" />
-  <img src="https://img.shields.io/badge/Tests-33%20Passing-10B981.svg" alt="33 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-34%20Passing-10B981.svg" alt="34 Passing Tests" />
 </p>
 
 Turn any AI coding agent into a **deterministic, zero-hallucination senior data analyst** — profile CSV, Parquet, JSON, and multi-sheet Excel (`.xlsx`) datasets via single-pass **DuckDB `SUMMARIZE`**, automatically **salted SHA-256 mask PII** before reading rows, enforce a **Semantic Layer (`metrics.yaml`)** and **3 Human-in-the-Loop (HITL) Gates**, run code-verified **Descriptive / Diagnostic / Inferential / Predictive** analytics, generate **high-DPI charts, formula-driven Excel workbooks, read-only SQL, and Power BI Star Schema + DAX + Mobile Layouts**, deliver **Dual Output (Zero-Code Executive Report + Reproducible Technical Pack)**, and cross-check every reported number & scan for raw PII leaks through an independent **Critic / Auditor Agent**.
@@ -165,10 +165,10 @@ All 5 deterministic tools run locally with **zero external API keys** via [`mcp-
 2. **`mask_pii_csv`** — Reads CSVs as strings so leading-zero phone numbers/NIDs are preserved, auto-detects PII by header name and regex content, applies **salted SHA-256** (`MASKED_<hash>`), and refuses destructive in-place overwrites by default.
 3. **`run_readonly_sql`** — Strict allowlist (`SELECT`, `WITH`, `EXPLAIN`, `DESCRIBE`, `SHOW`, `SUMMARIZE`), single-statement DuckDB execution that blocks `DROP`, `DELETE`, `UPDATE`, `COPY`, `ATTACH`, `PRAGMA`, `INSTALL`, and `;` injection.
 4. **`audit_report_numbers` / `scripts/audit_report.py`** — Sign- and rounding-aware numeric verifier (handles `24.6789` → `24.7%`, `1.25M`, catches flipped signs like `-15.2%` vs. `+15.2%` and wrong single-digit `%`) plus automated raw email/phone/SSN leak scanning with redacted output.
-5. **`generate_powerbi_project` / `skills/viz-bi-excel/scripts/generate_pbip.py`** — Generates a branded, double-clickable **Power BI Desktop Project (`.pbip` + TMDL + zero-preview-flag PBIR-Legacy `report.json` + custom executive theme)** directly from any cleaned CSV (`--company`, `--title`, `--subtitle`, `--palette corporate|ecommerce|fintech|healthcare|dark`, multi-year `DimDate` with `YearMonthSort`, tiered KPI ranking, rounded drop-shadow KPI cards, descending-sorted bar charts, and 2 executive pages):
+5. **`generate_powerbi_project` / `skills/viz-bi-excel/scripts/generate_pbip.py`** — Generates a **SaaS-grade, double-clickable Power BI Desktop Project (`.pbip` + TMDL + 2x Retina PNG canvas wallpaper + clickable sidebar navigation)** with zero preview flags required. Supports `--spec dashboard_spec.json` blueprints (custom DAX measures, Combo `lineClusteredColumnComboChart`, Scatter Bubble, Treemap, Top-N Ranked Bar, Matrix, Horizontal Slicers), 5 industry palettes (`corporate`, `ecommerce`, `fintech`, `healthcare`, `dark`) + custom brand hex overrides, multi-year `DimDate` (`YearMonthSort`), and FT Visual Vocabulary / IBCS standards ([`visual_design_guide.md`](skills/viz-bi-excel/references/visual_design_guide.md)):
 
 ```bash
-# Generate a branded Power BI Desktop Project (.pbip) — opens with zero preview flags
+# Generate a SaaS-grade Power BI Desktop Project (.pbip) with 2x Retina PNG wallpaper
 python skills/viz-bi-excel/scripts/generate_pbip.py --csv sample_data/sample_sales.csv --output analysis/powerbi --name Sales_Dashboard --company "Acme Retail" --palette ecommerce
 
 # Audit an Executive Report against verified EDA state
@@ -226,9 +226,11 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 │   │   └── references/metrics.yaml      # Customizable KPI & business-rule dictionary
 │   ├── eda-stats-modeling/              # Layer 2: Descriptive, Diagnostic, Inferential & Predictive
 │   │   └── SKILL.md
-│   ├── viz-bi-excel/                    # Layer 2: Charts, Excel .xlsx, SQL & Power BI .pbip/DAX
+│   ├── viz-bi-excel/                    # Layer 2: Editorial charts, Excel .xlsx, SQL & SaaS Power BI .pbip
 │   │   ├── SKILL.md
-│   │   ├── scripts/generate_pbip.py     # Bundled standalone Power BI Desktop (.pbip + TMDL + PBIR) builder
+│   │   ├── scripts/generate_pbip.py     # Blueprint-driven Power BI (.pbip + Combo/Scatter/Treemap/Matrix)
+│   │   ├── scripts/canvas_designer.py   # 2x Retina (2560x1440) PNG SaaS Canvas Wallpaper generator
+│   │   ├── references/visual_design_guide.md  # FT Visual Vocabulary, IBCS & SaaS UI design reference
 │   │   └── references/sql_dax_rules.md  # Production SQL & Power BI DAX standards
 │   ├── executive-reporting/             # Layer 2: Dual Output (Executive Report + Technical Pack)
 │   │   └── SKILL.md
@@ -250,7 +252,7 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 ├── sample_data/
 │   └── sample_sales.csv                 # 200-row synthetic e-commerce dataset with PII & edge cases
 ├── tests/
-│   └── test_suite.py                    # 33 automated pytest unit tests
+│   └── test_suite.py                    # 34 automated pytest unit tests
 ├── install.ps1                          # 1-line Windows PowerShell remote installer
 ├── install.sh                           # 1-line macOS / Linux Bash remote installer
 ├── SKILLS_CATALOG.md                    # Visual catalog & quick-start guide
