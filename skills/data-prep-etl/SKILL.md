@@ -9,7 +9,7 @@ Execute deterministic, reproducible data cleaning and PII protection before any 
 
 ## Workflow
 1. **Read Context:** Load `./analysis/state/01_schema.json` and `references/metrics.yaml`.
-2. **PII Protection (Mandatory):** Run the MCP tool `mask_pii_csv` (or equivalent Python hashing) on any dataset containing emails, phone numbers, NIDs, SSNs, or account numbers **before** printing sample rows.
+2. **PII Protection (Mandatory):** Run the bundled script `python <this-skill-dir>/scripts/data_tools.py mask-pii <input.csv> --output ./analysis/masked_data.csv` (or the MCP tool `mask_pii_csv`) on any dataset containing emails, phone numbers, NIDs, SSNs, names, or account numbers **before** printing sample rows.
 3. **Quality Audit:** Check missing values, exact/fuzzy duplicates, inconsistent categories, broken date formats, and extreme outliers.
 4. **[HITL Gate 2 — Data Modification Approval]:** Pause and ask the user for approval **ONLY IF** cleaning will drop more than **5% of rows** or remove major outliers.
 5. **Reproducible Execution:**

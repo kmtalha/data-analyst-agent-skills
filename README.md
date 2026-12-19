@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Skills-6%20Modular%20Agents-22D3EE.svg" alt="6 Modular Agent Skills" />
   <img src="https://img.shields.io/badge/MCP%20Tools-5%20Local%20Tools-6366F1.svg" alt="5 Local MCP Tools" />
-  <img src="https://img.shields.io/badge/Tests-30%20Passing-10B981.svg" alt="30 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-31%20Passing-10B981.svg" alt="31 Passing Tests" />
 </p>
 
 Turn any AI coding agent into a **deterministic, zero-hallucination senior data analyst** — profile CSV, Parquet, JSON, and multi-sheet Excel (`.xlsx`) datasets via single-pass **DuckDB `SUMMARIZE`**, automatically **salted SHA-256 mask PII** before reading rows, enforce a **Semantic Layer (`metrics.yaml`)** and **3 Human-in-the-Loop (HITL) Gates**, run code-verified **Descriptive / Diagnostic / Inferential / Predictive** analytics, generate **high-DPI charts, formula-driven Excel workbooks, read-only SQL, and Power BI Star Schema + DAX + Mobile Layouts**, deliver **Dual Output (Zero-Code Executive Report + Reproducible Technical Pack)**, and cross-check every reported number & scan for raw PII leaks through an independent **Critic / Auditor Agent**.
@@ -37,13 +37,15 @@ Turn any AI coding agent into a **deterministic, zero-hallucination senior data 
 
 ## Quick Install (1-Line `npx` & MCP Setup)
 
-### Option 1: 1-Line `npx` Skills Install (Recommended for Antigravity, Claude Code, Cursor & Copilot)
+### Option 1: 1-Line `npx` Install — Everything Included (Recommended)
 
-Install all 6 modular data-analyst skills directly into your AI coding agent workspace with one command:
+Install all **6 modular skills + bundled standalone Python tools** (Power BI `.pbip` generator, CSV/Excel profiler, salted PII masker, and numeric/PII report auditor) directly into Antigravity, Claude Code, Cursor, GitHub Copilot, or Windsurf in **one single line** — **no MCP setup required**:
 
 ```bash
 npx skills add kmtalha/data-analyst-agent-skills -y
 ```
+
+*(Install lightweight Python libs if not already installed: `pip install pandas openpyxl duckdb`)*
 
 ### Option 2: Full 1-Line Install (Skills + Local DuckDB/Excel MCP Server + `.venv`)
 
@@ -220,16 +222,19 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 │   │   └── references/state_schemas.md  # Exact JSON contracts for Blackboard State (01-04)
 │   ├── data-prep-etl/                   # Layer 2: Salted PII masking, cleaning & Semantic Layer
 │   │   ├── SKILL.md
+│   │   ├── scripts/data_tools.py        # Bundled standalone profiler, PII masker & read-only SQL CLI
 │   │   └── references/metrics.yaml      # Customizable KPI & business-rule dictionary
 │   ├── eda-stats-modeling/              # Layer 2: Descriptive, Diagnostic, Inferential & Predictive
 │   │   └── SKILL.md
-│   ├── viz-bi-excel/                    # Layer 2: Charts, Excel .xlsx, SQL & Power BI DAX/Mobile
+│   ├── viz-bi-excel/                    # Layer 2: Charts, Excel .xlsx, SQL & Power BI .pbip/DAX
 │   │   ├── SKILL.md
+│   │   ├── scripts/generate_pbip.py     # Bundled standalone Power BI Desktop (.pbip + TMDL + PBIR) builder
 │   │   └── references/sql_dax_rules.md  # Production SQL & Power BI DAX standards
 │   ├── executive-reporting/             # Layer 2: Dual Output (Executive Report + Technical Pack)
 │   │   └── SKILL.md
 │   └── analysis-auditor/                # Layer 2: Independent Critic Agent + Circuit Breaker
 │       ├── SKILL.md
+│       ├── scripts/audit_report.py      # Bundled stdlib-only numeric verifier & PII leak scanner
 │       └── tests/golden_eval.md         # 5 benchmark evaluation scenarios
 ├── mcp-server/
 │   ├── analyst_core.py                  # Shared deterministic engine (SQL guard, profiler, PII, audit)
@@ -245,7 +250,7 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 ├── sample_data/
 │   └── sample_sales.csv                 # 200-row synthetic e-commerce dataset with PII & edge cases
 ├── tests/
-│   └── test_suite.py                    # 30 automated pytest unit tests
+│   └── test_suite.py                    # 31 automated pytest unit tests
 ├── install.ps1                          # 1-line Windows PowerShell remote installer
 ├── install.sh                           # 1-line macOS / Linux Bash remote installer
 ├── SKILLS_CATALOG.md                    # Visual catalog & quick-start guide

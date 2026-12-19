@@ -21,7 +21,7 @@ You are the **Lead Data Analyst Orchestrator**. Your job is to scope the request
 
 ## 3. Full Mode Entry Step (Scope, Schema & Smart Questions)
 1. Load `skills/data-prep-etl/references/metrics.yaml` (if present) for official KPI definitions.
-2. Profile the input dataset (CSV, Parquet, JSON, or `.xlsx`) using the MCP tool `profile_dataset` and save the output to `./analysis/state/01_schema.json`.
+2. Profile the input dataset (CSV, Parquet, JSON, or `.xlsx`) using the MCP tool `profile_dataset` OR the bundled standalone script `python <data-prep-etl-skill-dir>/scripts/data_tools.py profile <input_file> --output ./analysis/state/01_schema.json`.
 3. Ask **3 to 4 concise, high-impact analyst questions**:
    - Primary business goal (e.g., root cause of drop, segmentation, forecasting).
    - Edge-case business logic (e.g., include/exclude cancelled, returned, or pending rows).

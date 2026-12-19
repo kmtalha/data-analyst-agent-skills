@@ -8,13 +8,13 @@
 - 1-Line Full Windows Install (Skills + MCP Server): `irm https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.ps1 | iex`
 - 1-Line Full macOS/Linux Install (Skills + MCP Server): `curl -fsSL https://raw.githubusercontent.com/kmtalha/data-analyst-agent-skills/main/install.sh | bash`
 
-## Modular Agent Skills (`skills/`)
+## Modular Agent Skills (`skills/` — Self-Contained for 1-Line `npx skills add`)
 - `skills/analyst-router/SKILL.md`: Multilingual (English/Bangla/Banglish) Lead Orchestrator routing Fast Mode vs. Full Mode, Blackboard State schemas (`skills/analyst-router/references/state_schemas.md`), and HITL Gate 1.
-- `skills/data-prep-etl/SKILL.md`: Salted SHA-256 PII masking, DuckDB/Excel profiling, reproducible cleaning (`clean_data.py`), Semantic Layer (`skills/data-prep-etl/references/metrics.yaml`), and HITL Gate 2.
+- `skills/data-prep-etl/SKILL.md`: Salted SHA-256 PII masking, DuckDB/Excel profiling, reproducible cleaning (`clean_data.py`), Semantic Layer (`skills/data-prep-etl/references/metrics.yaml`), bundled CLI `skills/data-prep-etl/scripts/data_tools.py`, and HITL Gate 2.
 - `skills/eda-stats-modeling/SKILL.md`: Zero-LLM-Math Descriptive, Diagnostic, Inferential (SciPy/Statsmodels), and Predictive (Scikit-Learn) analytics outputting `./analysis/state/03_eda_summary.json`.
-- `skills/viz-bi-excel/SKILL.md`: High-DPI charts, formula-driven `.xlsx` workbooks, Read-only SQL, Power BI Star Schema, DAX, Power Query (M), Mobile Layout (`skills/viz-bi-excel/references/sql_dax_rules.md`), and HITL Gate 3.
+- `skills/viz-bi-excel/SKILL.md`: High-DPI charts, formula-driven `.xlsx` workbooks, Read-only SQL, real Power BI Desktop `.pbip` (TMDL + PBIR) via bundled CLI `skills/viz-bi-excel/scripts/generate_pbip.py`, DAX/M rules (`skills/viz-bi-excel/references/sql_dax_rules.md`), and HITL Gate 3.
 - `skills/executive-reporting/SKILL.md`: Dual Output — zero-code `./analysis/EXECUTIVE_REPORT.md` for management + reproducible `./technical_pack/README.md` for dev/BI teams.
-- `skills/analysis-auditor/SKILL.md`: Independent Critic Agent verifying reported numbers & PII leaks via `scripts/audit_report.py`, enforcing Circuit Breaker (max 2 retries), generating `./analysis/AUDIT_LOG.md`, with benchmark suite `skills/analysis-auditor/tests/golden_eval.md`.
+- `skills/analysis-auditor/SKILL.md`: Independent Critic Agent verifying reported numbers & PII leaks via bundled stdlib CLI `skills/analysis-auditor/scripts/audit_report.py`, enforcing Circuit Breaker (max 2 retries), generating `./analysis/AUDIT_LOG.md`, with benchmark suite `skills/analysis-auditor/tests/golden_eval.md`.
 
 ## Local MCP Server (`mcp-server/`)
 - `mcp-server/analyst_mcp.py`: Stdio FastMCP server exposing `profile_dataset`, `mask_pii_csv`, `run_readonly_sql`, `audit_report_numbers`, and `generate_powerbi_project`.

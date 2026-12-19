@@ -17,7 +17,7 @@ Transform verified findings from `./analysis/state/03_eda_summary.json` into vis
    - **Excel (`.xlsx`):** When requested, generate a formatted multi-tab workbook with live Excel formulas (`SUMIFS`, `AVERAGE`, summary tabs) using `openpyxl`.
    - **Power BI (MANDATORY `.pbip` Deliverable — NEVER substitute `.html`):**
      - When Power BI is requested, **do NOT** replace it with an HTML dashboard.
-     - Always generate a real, double-clickable **Power BI Desktop Project (`.pbip` + TMDL + PBIR)** in `./analysis/powerbi/` by calling the MCP tool `generate_powerbi_project` (or running `python scripts/generate_pbip.py --csv ./analysis/cleaned_data.csv --output ./analysis/powerbi --name <ProjectName>`).
+     - Always generate a real, double-clickable **Power BI Desktop Project (`.pbip` + TMDL + PBIR)** in `./analysis/powerbi/` by running the bundled standalone script `python <this-skill-dir>/scripts/generate_pbip.py --csv ./analysis/cleaned_data.csv --output ./analysis/powerbi --name <ProjectName>` (or calling the MCP tool `generate_powerbi_project` if connected).
      - Also save Star Schema notes, Power Query (M) steps, production DAX measures (`DIVIDE`, `VAR ... RETURN`), and a Mobile Layout guide in `./technical_pack/powerbi/`.
      - Only generate an `.html` interactive dashboard if the user explicitly asks for a browser/HTML dashboard.
 3. **[HITL Gate 3 — Live Write Approval]:** Ask user approval **before** overwriting an existing local `.xlsx`/`.pbip` file or pushing live model changes via a connected Power BI Modeling MCP.

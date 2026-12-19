@@ -293,3 +293,72 @@ class TestSkillValidation:
         assert "analyst-router" in installed
         assert (target / "analyst-router" / "references" / "state_schemas.md").exists()
         assert (target / "data-prep-etl" / "references" / "metrics.yaml").exists()
+        assert (target / "data-prep-etl" / "scripts" / "data_tools.py").exists()
+        assert (target / "viz-bi-excel" / "scripts" / "generate_pbip.py").exists()
+        assert (target / "analysis-auditor" / "scripts" / "audit_report.py").exists()
+
+    def test_isolated_npx_skills_bundle_runs_standalone(self, tmp_path: Path) -> None:
+        """Simulate `npx skills add` (only skills/ copied, no mcp-server/ or root scripts/)."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import setup_mcp  # noqa: E402
+
+        isolated = tmp_path / "isolated_workspace"
+        skills_dir = isolated / ".agents" / "skills"
+        setup_mcp.install_skills(skills_dir)
+
+        # 1. Profile + Mask PII via bundled data_tools.py
+        data_tools = skills_dir / "data-prep-etl" / "scripts" / "data_tools.py"
+        schema_out = isolated / "01_schema.json"
+        masked_out = isolated / "masked.csv"
+        p1 = subprocess.run(
+            [sys.executable, str(data_tools), "profile", str(SAMPLE_CSV), "--output", str(schema_out)],
+            cwd=str(isolated),
+            capture_output=True,
+            text=True,
+        )
+        assert p1.returncode == 0, p1.stdout + p1.stderr
+        assert schema_out.exists()
+
+        p2 = subprocess.run(
+            [sys.executable, str(data_tools), "mask-pii", str(SAMPLE_CSV), "--output", str(masked_out)],
+            cwd=str(isolated),
+            capture_output=True,
+            text=True,
+        )
+        assert p2.returncode == 0, p2.stdout + p2.stderr
+        assert masked_out.exists()
+
+        # 2. Generate Power BI .pbip via bundled generate_pbip.py
+        pbip_script = skills_dir / "viz-bi-excel" / "scripts" / "generate_pbip.py"
+        pbi_out = isolated / "powerbi"
+        p3 = subprocess.run(
+            [
+                sys.executable,
+                str(pbip_script),
+                "--csv",
+                str(masked_out),
+                "--output",
+                str(pbi_out),
+                "--name",
+                "Isolated_BI",
+            ],
+            cwd=str(isolated),
+            capture_output=True,
+            text=True,
+        )
+        assert p3.returncode == 0, p3.stdout + p3.stderr
+        assert (pbi_out / "Isolated_BI.pbip").exists()
+
+        # 3. Audit report via bundled stdlib audit_report.py
+        audit_script = skills_dir / "analysis-auditor" / "scripts" / "audit_report.py"
+        summary = isolated / "03_eda_summary.json"
+        report = isolated / "EXECUTIVE_REPORT.md"
+        summary.write_text(json.dumps({"rows": 200}), encoding="utf-8")
+        report.write_text("Total rows analyzed: 200.\n", encoding="utf-8")
+        p4 = subprocess.run(
+            [sys.executable, str(audit_script), str(report), "--summary", str(summary)],
+            cwd=str(isolated),
+            capture_output=True,
+            text=True,
+        )
+        assert p4.returncode == 0, p4.stdout + p4.stderr

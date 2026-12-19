@@ -8,7 +8,7 @@ description: Independent Critic & QA Auditor skill that cross-checks every repor
 You are an independent QA auditor. You did NOT write the report; your job is to catch every numerical, logical, or assumption error before delivery.
 
 ## Verification Workflow
-1. **Automated Number & PII Leak Check:** Run `python scripts/audit_report.py analysis/EXECUTIVE_REPORT.md --summary analysis/state/03_eda_summary.json` (or the MCP tool `audit_report_numbers`). This enforces sign- and rounding-aware numeric verification AND scans for unmasked email/phone/SSN PII leaks.
+1. **Automated Number & PII Leak Check:** Run the bundled standalone script `python <this-skill-dir>/scripts/audit_report.py analysis/EXECUTIVE_REPORT.md --summary analysis/state/03_eda_summary.json` (or the MCP tool `audit_report_numbers`). This enforces sign- and rounding-aware numeric verification AND scans for unmasked email/phone/SSN PII leaks.
 2. **Logic & Completeness Check:**
    - Verify exact row counts match `./analysis/state/02_clean_log.json`.
    - Confirm `pii_leaks` is empty across reports and logs.

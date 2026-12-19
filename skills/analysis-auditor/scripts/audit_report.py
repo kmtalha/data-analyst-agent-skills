@@ -1,0 +1,245 @@
+"""
+Self-contained Executive Report Numeric Verifier & PII Leak Scanner (Stdlib-Only).
+Bundled directly inside skills/analysis-auditor/scripts/ so 1-line `npx skills add` works standalone.
+
+Usage:
+  python skills/analysis-auditor/scripts/audit_report.py analysis/EXECUTIVE_REPORT.md --summary analysis/state/03_eda_summary.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+# Inline PII leak scanners for free-text reports
+TEXT_EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}\b")
+TEXT_SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
+TEXT_PHONE_RE = re.compile(
+    r"(?<!\w)(?:\+\d{1,3}[\s\-]?\(?\d{2,4}\)?[\s\-]?\d{3,4}[\s\-]?\d{3,5}|01[3-9]\d{8}|\(\d{3}\)\s?\d{3}-\d{4})(?!\w)"
+)
+
+# Report number extraction
+MULTIPLIERS = {"k": 1e3, "m": 1e6, "b": 1e9, "t": 1e12}
+CURRENCY_PREFIX = r"(?:BDT|USD|EUR|GBP|INR|[$€£৳])\s*"
+REPORT_NUM_RE = re.compile(
+    rf"(?<![\w/.])"
+    rf"(?P<currency>{CURRENCY_PREFIX})?"
+    rf"(?P<sign>[-+])?"
+    rf"(?P<num>\d{{1,3}}(?:,\d{{3}})+|\d+)"
+    rf"(?P<frac>\.\d+)?"
+    rf"(?P<suffix>[KMBTkmbt](?![a-zA-Z]))?"
+    rf"(?P<pct>%)?"
+    rf"(?![\w])"
+)
+
+
+def _collect_json_numbers(obj: Any, out: set[float]) -> None:
+    """Recursively collect numeric values from parsed JSON (preserving signs)."""
+    if isinstance(obj, bool) or obj is None:
+        return
+    if isinstance(obj, (int, float)):
+        if math.isfinite(obj):
+            out.add(float(obj))
+        return
+    if isinstance(obj, str):
+        s = obj.strip()
+        m = re.fullmatch(
+            rf"(?:{CURRENCY_PREFIX})?(?P<sign>[-+])?(?P<num>\d{{1,3}}(?:,\d{{3}})+|\d+)(?P<frac>\.\d+)?(?P<suffix>[KMBTkmbt])?(?P<pct>%)?",
+            s,
+        )
+        if m:
+            val = float((m.group("sign") or "") + m.group("num").replace(",", "") + (m.group("frac") or ""))
+            if m.group("suffix"):
+                val *= MULTIPLIERS[m.group("suffix").lower()]
+            out.add(val)
+        return
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _collect_json_numbers(v, out)
+    elif isinstance(obj, list):
+        for item in obj:
+            _collect_json_numbers(item, out)
+
+
+def _clean_markdown_for_audit(text: str) -> str:
+    """Remove code blocks, inline code, link URLs, raw PII spans, ISO dates, and heading/list numbering."""
+    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
+    cleaned = re.sub(r"`[^`]+`", " ", cleaned)
+    cleaned = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", cleaned)
+    cleaned = TEXT_EMAIL_RE.sub(" ", cleaned)
+    cleaned = TEXT_SSN_RE.sub(" ", cleaned)
+    cleaned = TEXT_PHONE_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"\b\d{4}[-/]\d{2}[-/]\d{2}\b", " ", cleaned)
+    cleaned = re.sub(r"(?m)^\s*#{1,6}\s+(?:\d+(?:\.\d+)*\.?\s+)?", "", cleaned)
+    cleaned = re.sub(r"(?m)^\s*\d+[.)]\s+", "", cleaned)
+    return cleaned
+
+
+def _matches_any_summary_value(
+    reported_val: float,
+    decimals: int,
+    scale: float,
+    is_pct: bool,
+    summary_values: set[float],
+    rel_tol: float,
+    abs_tol: float,
+) -> bool:
+    """Check if a reported number matches any verified summary number (preserving sign & rounding)."""
+    for s in summary_values:
+        if reported_val != 0 and s != 0 and (reported_val < 0) != (s < 0):
+            continue
+
+        candidates = [s]
+        if is_pct and -1.0 <= s <= 1.0:
+            candidates.append(s * 100.0)
+
+        for cand in candidates:
+            if math.isclose(reported_val, cand, rel_tol=rel_tol, abs_tol=abs_tol):
+                return True
+            scaled_cand = cand / scale
+            scaled_rep = reported_val / scale
+            if math.isclose(round(scaled_cand, decimals), scaled_rep, rel_tol=0.0, abs_tol=1e-9):
+                return True
+    return False
+
+
+def _redact_sample(raw: str) -> str:
+    if "@" in raw:
+        local, domain = raw.split("@", 1)
+        return f"{local[:1]}***@{domain}"
+    if len(raw) <= 4:
+        return "***"
+    return f"{raw[:2]}***{raw[-2:]}"
+
+
+def scan_pii_leaks(text: str) -> list[dict[str, str]]:
+    """Scan report or log text for unmasked PII leaks (emails, phone numbers, SSNs)."""
+    leaks: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    for kind, pattern in (
+        ("email", TEXT_EMAIL_RE),
+        ("ssn", TEXT_SSN_RE),
+        ("phone", TEXT_PHONE_RE),
+    ):
+        for match in pattern.finditer(text):
+            val = match.group(0)
+            if "MASKED_" in val:
+                continue
+            key = (kind, val)
+            if key not in seen:
+                seen.add(key)
+                leaks.append({"type": kind, "redacted_sample": _redact_sample(val)})
+    return leaks
+
+
+def audit_report(
+    report_md_path: str,
+    summary_json_path: str,
+    check_pii: bool = True,
+    rel_tol: float = 1e-3,
+    abs_tol: float = 0.05,
+) -> dict[str, Any]:
+    """Cross-check report numbers against verified JSON state and scan for raw PII leaks."""
+    rep_path = Path(report_md_path)
+    sum_path = Path(summary_json_path)
+
+    if not rep_path.exists() or not sum_path.exists():
+        return {"error": "Report or summary JSON file not found."}
+
+    report_text = rep_path.read_text(encoding="utf-8")
+    try:
+        summary_data = json.loads(sum_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {"error": f"Invalid JSON in summary file: {exc}"}
+
+    summary_values: set[float] = set()
+    _collect_json_numbers(summary_data, summary_values)
+
+    cleaned_report = _clean_markdown_for_audit(report_text)
+    unverified: list[str] = []
+    checked_count = 0
+
+    for m in REPORT_NUM_RE.finditer(cleaned_report):
+        raw_token = m.group(0).strip()
+        currency = m.group("currency")
+        sign = m.group("sign") or ""
+        num_str = m.group("num").replace(",", "")
+        frac = m.group("frac") or ""
+        suffix = m.group("suffix")
+        pct = m.group("pct")
+
+        has_metric_marker = bool(currency or frac or suffix or pct or sign == "-")
+
+        if not has_metric_marker and len(num_str) == 1:
+            continue
+
+        if not has_metric_marker and "," not in m.group("num") and len(num_str) == 4:
+            yr = int(num_str)
+            if 1990 <= yr <= 2099:
+                continue
+
+        base_val = float(sign + num_str + frac)
+        scale = MULTIPLIERS[suffix.lower()] if suffix else 1.0
+        reported_val = base_val * scale
+        decimals = len(frac) - 1 if frac else 0
+
+        checked_count += 1
+        if not _matches_any_summary_value(
+            reported_val=reported_val,
+            decimals=decimals,
+            scale=scale,
+            is_pct=bool(pct),
+            summary_values=summary_values,
+            rel_tol=rel_tol,
+            abs_tol=abs_tol,
+        ):
+            if raw_token not in unverified:
+                unverified.append(raw_token)
+
+    pii_leaks = scan_pii_leaks(report_text) if check_pii else []
+    passed = not unverified and not pii_leaks
+
+    return {
+        "status": "PASS" if passed else "REVIEW_REQUIRED",
+        "checked_report": str(rep_path),
+        "verified_against": str(sum_path),
+        "checked_number_count": checked_count,
+        "unverified_numbers": sorted(unverified),
+        "pii_leaks": pii_leaks,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Audit Executive Report numbers against verified EDA JSON and scan for PII leaks."
+    )
+    parser.add_argument("report", help="Path to EXECUTIVE_REPORT.md")
+    parser.add_argument("--summary", required=True, help="Path to 03_eda_summary.json")
+    parser.add_argument("--rel-tol", type=float, default=1e-3, help="Relative numeric tolerance (default: 0.001)")
+    parser.add_argument("--abs-tol", type=float, default=0.05, help="Absolute numeric tolerance (default: 0.05)")
+    parser.add_argument("--skip-pii-check", action="store_true", help="Skip scanning report text for raw PII leaks")
+    args = parser.parse_args()
+
+    result = audit_report(
+        report_md_path=args.report,
+        summary_json_path=args.summary,
+        check_pii=not args.skip_pii_check,
+        rel_tol=args.rel_tol,
+        abs_tol=args.abs_tol,
+    )
+
+    if "error" in result:
+        print(f"[ERROR] {result['error']}", file=sys.stderr)
+        sys.exit(1)
+
+    print(json.dumps(result, indent=2))
+    sys.exit(0 if result.get("status") == "PASS" else 1)
+
+
+if __name__ == "__main__":
+    main()
