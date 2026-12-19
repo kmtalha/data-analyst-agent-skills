@@ -1,0 +1,14 @@
+# data-analyst-agent-skills
+
+> Production-grade Multi-Agent Data Analyst Skills Suite + Custom Local MCP Server for Google Antigravity, Claude Code, Cursor, and Codex.
+
+## Architecture
+- 1 Router: `router/analyst-router/SKILL.md` + `router/analyst-router/references/state_schemas.md` (Auto-detects English/Bangla/Banglish, routes Fast Mode vs Full Mode, enforces Blackboard State contracts).
+- 5 Core Skills:
+  1. `skills/data-prep-etl/SKILL.md` — Salted PII masking, DuckDB/Excel profiling, reproducible cleaning, Semantic Layer (`metrics.yaml`).
+  2. `skills/eda-stats-modeling/SKILL.md` — Descriptive, Diagnostic, Inferential (SciPy/Statsmodels), Predictive (Scikit-Learn).
+  3. `skills/viz-bi-excel/SKILL.md` — High-DPI charts, formatted Excel workbooks, Read-only SQL, Power BI Star Schema/DAX/M-Query/Mobile Layout.
+  4. `skills/executive-reporting/SKILL.md` — Dual Output (Zero-code Executive Report + Reproducible Technical Pack).
+  5. `skills/analysis-auditor/SKILL.md` — Independent Critic Agent, Circuit Breaker (max 2 retries), sign/rounding-aware numeric audit + PII leak scanner, Automated `AUDIT_LOG.md`.
+- 1 Lean MCP Server: `mcp-server/analyst_mcp.py` + `mcp-server/analyst_core.py` (Single-pass DuckDB/Excel profiling, salted PII masking, strict allowlist read-only SQL, numeric & PII leak audit).
+- CLI Utilities & Tests: `scripts/setup_mcp.py`, `scripts/validate_skills.py`, `scripts/audit_report.py`, `sample_data/sample_sales.csv`, `tests/test_suite.py`.

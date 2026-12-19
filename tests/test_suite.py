@@ -1,0 +1,233 @@
+"""
+Automated test suite for data-analyst-agent-skills.
+Covers SQL guardrails, single-pass DuckDB & Excel profiling, salted PII masking,
+tolerance/sign-aware numeric report auditing + PII leak scanning, and SKILL.md validation.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "mcp-server"))
+
+from analyst_core import (  # noqa: E402
+    audit_report,
+    mask_pii_csv_file,
+    profile_dataset_file,
+    scan_pii_leaks,
+    validate_readonly_sql,
+)
+
+SAMPLE_CSV = ROOT / "sample_data" / "sample_sales.csv"
+
+
+class TestReadOnlySqlGuard:
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "SELECT COUNT(*) FROM read_csv_auto('sample.csv')",
+            "WITH cte AS (SELECT 1 AS a) SELECT * FROM cte;",
+            "  /* comment */ SELECT status FROM orders WHERE action = 'DELETE' -- ok",
+            "DESCRIBE SELECT * FROM read_csv_auto('sample.csv')",
+            "EXPLAIN SELECT 1",
+            "SUMMARIZE SELECT 1 AS x",
+        ],
+    )
+    def test_allows_valid_readonly_queries(self, query: str) -> None:
+        ok, msg = validate_readonly_sql(query)
+        assert ok is True, msg
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "",
+            "DELETE FROM orders WHERE status = 'Cancelled'",
+            "DROP TABLE orders",
+            "UPDATE orders SET amount = 0",
+            "COPY (SELECT 1) TO 'evil.csv'",
+            "ATTACH 'other.db' AS db2",
+            "PRAGMA database_list",
+            "INSTALL httpfs",
+            "SELECT 1; DROP TABLE orders",
+            "SELECT 1; COPY (SELECT 1) TO 'x.csv'",
+        ],
+    )
+    def test_blocks_mutating_and_bypass_queries(self, query: str) -> None:
+        ok, msg = validate_readonly_sql(query)
+        assert ok is False, f"Expected query to be blocked: {query}"
+        assert msg.startswith("Blocked:")
+
+
+class TestProfileDataset:
+    def test_profile_sample_csv_and_write_json(self, tmp_path: Path) -> None:
+        out_json = tmp_path / "01_schema.json"
+        res = profile_dataset_file(str(SAMPLE_CSV), output_json=str(out_json))
+        assert "error" not in res
+        assert res["row_count"] == 200
+        assert res["column_count"] == 14
+        assert out_json.exists()
+        saved = json.loads(out_json.read_text(encoding="utf-8"))
+        assert saved["row_count"] == 200
+
+    def test_profile_csv_with_single_quote_in_filename(self, tmp_path: Path) -> None:
+        quoted_csv = tmp_path / "O'Reilly_sales.csv"
+        quoted_csv.write_text("id,amount\n1,100.5\n2,200.0\n", encoding="utf-8")
+        res = profile_dataset_file(str(quoted_csv))
+        assert "error" not in res
+        assert res["row_count"] == 2
+
+    def test_profile_excel_workbook_multi_sheet(self, tmp_path: Path) -> None:
+        xlsx_path = tmp_path / "sales.xlsx"
+        with pd.ExcelWriter(xlsx_path, engine="openpyxl") as writer:
+            pd.DataFrame({"region": ["Dhaka", "Sylhet"], "revenue": [1000, 500]}).to_excel(
+                writer, sheet_name="Summary", index=False
+            )
+            pd.DataFrame({"sku": ["A", "B", "C"], "qty": [10, 20, 30]}).to_excel(
+                writer, sheet_name="Products", index=False
+            )
+
+        res_default = profile_dataset_file(str(xlsx_path))
+        assert res_default["engine"] == "pandas_excel"
+        assert res_default["sheets"] == ["Summary", "Products"]
+        assert res_default["active_sheet"] == "Summary"
+        assert res_default["row_count"] == 2
+
+        res_second = profile_dataset_file(str(xlsx_path), sheet_name="Products")
+        assert res_second["active_sheet"] == "Products"
+        assert res_second["row_count"] == 3
+
+    def test_profile_missing_file(self) -> None:
+        res = profile_dataset_file("nonexistent_file.csv")
+        assert "error" in res
+
+
+class TestMaskPiiCsv:
+    def test_masks_named_and_unnamed_leading_zero_phone_columns(self, tmp_path: Path) -> None:
+        out_csv = tmp_path / "masked_sales.csv"
+        res = mask_pii_csv_file(str(SAMPLE_CSV), str(out_csv), salt="test-salt-123")
+        assert res["status"] == "success"
+        assert res["salt_mode"] == "custom"
+        # Named PII columns + unnamed 'alt_contact' containing 018... phone numbers
+        for expected_col in ("customer_name", "customer_email", "phone_number", "alt_contact"):
+            assert expected_col in res["masked_columns"]
+
+        masked_df = pd.read_csv(out_csv, dtype=str)
+        assert masked_df["customer_email"].str.startswith("MASKED_").all()
+        assert masked_df["phone_number"].str.startswith("MASKED_").all()
+        assert masked_df["alt_contact"].str.startswith("MASKED_").all()
+        # Non-PII column remains unmasked
+        assert "Dhaka" in set(masked_df["region"])
+
+    def test_refuses_in_place_overwrite_by_default(self, tmp_path: Path) -> None:
+        csv_copy = tmp_path / "copy.csv"
+        csv_copy.write_text("email,amount\na@b.com,10\n", encoding="utf-8")
+        res = mask_pii_csv_file(str(csv_copy), str(csv_copy))
+        assert "error" in res
+
+
+class TestReportAuditorAndPiiScanner:
+    def test_passes_with_rounding_abbreviations_dates_and_headings(self, tmp_path: Path) -> None:
+        summary = tmp_path / "03_eda_summary.json"
+        summary.write_text(
+            json.dumps(
+                {
+                    "dataset_rows": 168,
+                    "headline_kpis": {
+                        "net_revenue": 1254320.5,
+                        "gross_margin_pct": 24.6789,
+                        "churn_rate": 0.082,
+                        "yoy_delta_pct": -15.23,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        report = tmp_path / "EXECUTIVE_REPORT.md"
+        report.write_text(
+            "# 1. Executive Summary (2026-12-19)\n\n"
+            "In 2026, across 168 orders, net revenue reached BDT 1.25M (BDT 1,254,320.5) "
+            "with a gross margin of 24.7% and churn of 8.2%.\n\n"
+            "## 2.1 Risks\n"
+            "1. Refund volume shifted by -15.2%.\n"
+            "2. See chart [Trend](./analysis/charts/chart_01.png) and `03_eda_summary.json`.\n"
+            "3. We recommend 3 to 5 targeted actions.\n",
+            encoding="utf-8",
+        )
+        res = audit_report(str(report), str(summary))
+        assert res["status"] == "PASS", res
+        assert res["unverified_numbers"] == []
+        assert res["pii_leaks"] == []
+
+    def test_catches_flipped_sign_and_wrong_single_digit_pct(self, tmp_path: Path) -> None:
+        summary = tmp_path / "03_eda_summary.json"
+        summary.write_text(json.dumps({"growth_pct": -15.2, "churn_pct": 3.0}), encoding="utf-8")
+
+        report = tmp_path / "EXECUTIVE_REPORT.md"
+        report.write_text(
+            "Revenue grew by +15.2% while churn was 8%.\n",
+            encoding="utf-8",
+        )
+        res = audit_report(str(report), str(summary))
+        assert res["status"] == "REVIEW_REQUIRED"
+        assert "+15.2%" in res["unverified_numbers"]
+        assert "8%" in res["unverified_numbers"]
+
+    def test_catches_raw_pii_leak_and_redacts_sample(self, tmp_path: Path) -> None:
+        summary = tmp_path / "03_eda_summary.json"
+        summary.write_text(json.dumps({"total_orders": 168}), encoding="utf-8")
+
+        report = tmp_path / "EXECUTIVE_REPORT.md"
+        report.write_text(
+            "Top buyer rahim.uddin@example.com (phone 01712345678) placed 168 orders.\n",
+            encoding="utf-8",
+        )
+        res = audit_report(str(report), str(summary))
+        assert res["status"] == "REVIEW_REQUIRED"
+        leak_types = {item["type"] for item in res["pii_leaks"]}
+        assert "email" in leak_types
+        assert "phone" in leak_types
+        # Ensure the audit output itself redacts the leaked PII
+        serialized = json.dumps(res)
+        assert "rahim.uddin@example.com" not in serialized
+        assert "01712345678" not in serialized
+
+    def test_cli_audit_report_exit_code(self, tmp_path: Path) -> None:
+        summary = tmp_path / "summary.json"
+        summary.write_text(json.dumps({"net_revenue": 50000}), encoding="utf-8")
+        report = tmp_path / "report.md"
+        report.write_text("Net revenue was BDT 50,000.\n", encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "audit_report.py"), str(report), "--summary", str(summary)],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+class TestSkillValidation:
+    def test_validate_skills_cli_passes(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "validate_skills.py")],
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "Validated 6 skills (6 passed, 0 failed)." in proc.stdout
+
+    def test_install_skills_copies_all_six_skills(self, tmp_path: Path) -> None:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import setup_mcp  # noqa: E402
+
+        target = tmp_path / "client_skills"
+        installed = setup_mcp.install_skills(target)
+        assert len(installed) == 6
+        assert "analyst-router" in installed
+        assert (target / "analyst-router" / "references" / "state_schemas.md").exists()
+        assert (target / "data-prep-etl" / "references" / "metrics.yaml").exists()
