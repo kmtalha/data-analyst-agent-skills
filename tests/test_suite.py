@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "mcp-server"))
 
 from analyst_core import (  # noqa: E402
+    audit_artifacts,
     audit_report,
     mask_pii_csv_file,
     profile_dataset_file,
@@ -210,6 +211,63 @@ class TestReportAuditorAndPiiScanner:
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
 
+    def test_artifact_auditor_catches_orphan_charts_readme_mismatch_and_hardcoded_pbi_path(self, tmp_path: Path) -> None:
+        charts_dir = tmp_path / "images"
+        charts_dir.mkdir()
+        for fname in ("01_rev.png", "04_repeat.png", "07_rfm.png"):
+            (charts_dir / fname).write_bytes(b"PNG")
+
+        script = tmp_path / "generate_charts.py"
+        script.write_text("save('01_rev.png')\nsave('04_repeat.png')\n", encoding="utf-8")
+
+        readme = tmp_path / "README.md"
+        readme.write_text("Overview with 2 Charts.\n![c1](images/01_rev.png)\n![c7](images/07_rfm.png)\n", encoding="utf-8")
+
+        pbi = tmp_path / "powerbi"
+        pbi.mkdir()
+        (pbi / "FactOrders.tmdl").write_text(
+            'Source = Csv.Document(File.Contents("F:\\personal\\cleaned_data.csv"))',
+            encoding="utf-8",
+        )
+
+        res = audit_artifacts(
+            charts_dir=str(charts_dir),
+            charts_script=str(script),
+            readme_path=str(readme),
+            powerbi_dir=str(pbi),
+        )
+        assert res["status"] == "REVIEW_REQUIRED"
+        assert res["orphan_charts_missing_from_script"] == ["07_rfm.png"]
+        assert res["images_missing_from_readme"] == ["04_repeat.png"]
+        assert len(res["readme_count_mismatches"]) == 1
+        assert len(res["hardcoded_powerbi_paths"]) == 1
+
+    def test_artifact_auditor_passes_on_clean_portable_project(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        charts_dir = tmp_path / "images"
+        charts_dir.mkdir()
+        (charts_dir / "01_rev.png").write_bytes(b"PNG")
+        (charts_dir / "02_cat.png").write_bytes(b"PNG")
+
+        script = tmp_path / "generate_charts.py"
+        script.write_text("save('01_rev.png')\nsave('02_cat.png')\n", encoding="utf-8")
+
+        readme = tmp_path / "README.md"
+        readme.write_text("Includes 2 Charts.\n![c1](images/01_rev.png)\n![c2](images/02_cat.png)\n", encoding="utf-8")
+
+        pbi_dir = tmp_path / "powerbi"
+        generate_pbip_project(str(SAMPLE_CSV), str(pbi_dir), project_name="Clean_BI")
+
+        res = audit_artifacts(
+            charts_dir=str(charts_dir),
+            charts_script=str(script),
+            readme_path=str(readme),
+            powerbi_dir=str(pbi_dir),
+        )
+        assert res["status"] == "PASS", res
+        assert res["hardcoded_powerbi_paths"] == []
+
 
 class TestPowerBiPbipGenerator:
     def test_generates_branded_legacy_pbip_and_multiyear_dimdate(self, tmp_path: Path) -> None:
@@ -251,8 +309,14 @@ class TestPowerBiPbipGenerator:
 
         fact_tmdl = (sm / "definition" / "tables" / "FactSales.tmdl").read_text(encoding="utf-8")
         assert "\tpartition FactSales = m" in fact_tmdl
-        assert "Csv.Document(File.Contents(" in fact_tmdl
+        assert "Csv.Document(File.Contents(FilePath)" in fact_tmdl
+        assert "DataFolderPath" in fact_tmdl
         assert "DIVIDE(" in fact_tmdl
+
+        expr_tmdl = (sm / "definition" / "expressions.tmdl").read_text(encoding="utf-8")
+        assert "expression DataFolderPath =" in expr_tmdl
+        assert "IsParameterQuery=true" in expr_tmdl
+        assert str(SAMPLE_CSV.parent) not in expr_tmdl  # Portable by default!
 
         # PBIR-Legacy report.json + RegisteredResources custom theme & 2x Retina PNG wallpapers
         rep = out_dir / "Sales_Dashboard.Report"

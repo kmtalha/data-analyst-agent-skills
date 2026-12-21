@@ -18,11 +18,13 @@ Perform deep, code-verified, statistician-grade analysis on `./analysis/cleaned_
      - Pair parametric tests with **non-parametric confirmation** (Mann-Whitney U / Kruskal-Wallis) and **95% Confidence Intervals**.
      - Run **Multivariate OLS (`cov_type="HC3"`)** + **VIF check** to separate true drivers from confounders before declaring a root cause.
    - **Predictive (when forecasting/modeling):**
-     - Use a **Temporal (out-of-time) split** on time-ordered data (avoid random-split leakage).
-     - Report **PR-AUC** alongside **ROC-AUC** (for imbalanced classification) or MAE/RMSE/R² (for regression), plus **Permutation Importance** on a tree model (`HistGradientBoosting`) to catch non-linear drivers.
-4. **Save Verified State:**
-   - Save reproducible analysis code to `./technical_pack/eda_analysis.py`.
-   - Save **every** computed number, CI, p-value, controlled effect, and model metric to `./analysis/state/03_eda_summary.json`.
+     - Use a **Temporal (out-of-time) split** on time-ordered data and include a **simple baseline** (`LogisticRegression` / `Ridge`) alongside tree models (`HistGradientBoosting`).
+     - On imbalanced classification (`< 25%` positive rate), **tune the probability threshold** via the Precision-Recall curve (never stop at default `0.5`) and report **PR-AUC**, **ROC-AUC**, tuned **Precision/Recall/F1**, and **Permutation Importance**.
+     - Explicitly state whether features are **pre-event (predictive)** or **post-event (post-mortem diagnostic)** so reports never imply leakage.
+4. **Modular Code, Tests & Verified State:**
+   - Save clean, modular analysis code to `./technical_pack/eda_analysis.py` (break into focused `<80`-line functions; never write a monolithic 500+ line `run_eda()`).
+   - Generate a lightweight `./tests/test_pipeline.py` (`pytest`) verifying row counts, zero raw PII, and `0.00` cross-grain reconciliation.
+   - Save **every** computed number, CI, p-value, controlled effect, and tuned model metric to `./analysis/state/03_eda_summary.json`.
 
 ## Guardrail
 - **Zero LLM Math:** Do not compute derived ratios in text; compute them inside `eda_analysis.py` and write them to `03_eda_summary.json`.

@@ -17,7 +17,7 @@ for _p in (
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from audit_report import audit_report, scan_pii_leaks  # noqa: E402, F401
+from audit_report import audit_artifacts, audit_report, scan_pii_leaks  # noqa: E402, F401
 from data_tools import (  # noqa: E402, F401
     mask_pii_csv_file,
     profile_dataset_file,

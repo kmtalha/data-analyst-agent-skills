@@ -137,12 +137,107 @@ def scan_pii_leaks(text: str) -> list[dict[str, str]]:
     return leaks
 
 
+# Hardcoded local path detector inside Power BI TMDL / Power Query files
+HARDCODED_FILE_CONTENTS_RE = re.compile(
+    r'File\.Contents\(\s*"(?:[A-Za-z]:\\|/(?:Users|home)/)[^"]+"\s*\)',
+    re.IGNORECASE,
+)
+CHART_COUNT_CLAIM_RE = re.compile(
+    r"\b(\d+)\s+(?:high-?dpi\s+)?(?:png\s+)?charts?\b",
+    re.IGNORECASE,
+)
+
+
+def audit_artifacts(
+    charts_dir: str = "",
+    charts_script: str = "",
+    readme_path: str = "",
+    powerbi_dir: str = "",
+) -> dict[str, Any]:
+    """Verify chart reproducibility, README gallery/count consistency, and portable Power BI paths."""
+    issues: list[str] = []
+    orphan_charts: list[str] = []
+    missing_from_readme: list[str] = []
+    readme_count_mismatches: list[str] = []
+    hardcoded_pbi_paths: list[str] = []
+    chart_files: list[str] = []
+
+    if charts_dir:
+        cdir = Path(charts_dir)
+        if not cdir.exists():
+            issues.append(f"Charts directory not found: {charts_dir}")
+        else:
+            all_imgs = sorted(
+                p.name for p in cdir.iterdir()
+                if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".svg"}
+            )
+            # Separate Power BI UI screenshots from scripted analytical charts
+            chart_files = [
+                f for f in all_imgs
+                if not re.match(r"^(dashboard|powerbi|pbi)_", f, re.IGNORECASE)
+            ]
+
+            if charts_script:
+                cs_path = Path(charts_script)
+                if not cs_path.exists():
+                    issues.append(f"Charts script not found: {charts_script}")
+                else:
+                    script_text = cs_path.read_text(encoding="utf-8", errors="ignore")
+                    for fname in chart_files:
+                        stem = Path(fname).stem
+                        if fname not in script_text and stem not in script_text:
+                            orphan_charts.append(fname)
+
+            if readme_path:
+                rm_path = Path(readme_path)
+                if not rm_path.exists():
+                    issues.append(f"README file not found: {readme_path}")
+                else:
+                    rm_text = rm_path.read_text(encoding="utf-8", errors="ignore")
+                    for fname in all_imgs:
+                        if fname not in rm_text:
+                            missing_from_readme.append(fname)
+                    actual_chart_count = len(chart_files)
+                    for match in CHART_COUNT_CLAIM_RE.finditer(rm_text):
+                        claimed = int(match.group(1))
+                        if claimed != actual_chart_count and claimed != len(all_imgs):
+                            readme_count_mismatches.append(
+                                f"README claims '{match.group(0)}' but found {actual_chart_count} analytical charts ({len(all_imgs)} total images)"
+                            )
+
+    if powerbi_dir:
+        pdir = Path(powerbi_dir)
+        if not pdir.exists():
+            issues.append(f"Power BI directory not found: {powerbi_dir}")
+        else:
+            for ext in ("*.tmdl", "*.pq", "*.m"):
+                for fp in sorted(pdir.rglob(ext)):
+                    text = fp.read_text(encoding="utf-8", errors="ignore")
+                    for m in HARDCODED_FILE_CONTENTS_RE.finditer(text):
+                        hardcoded_pbi_paths.append(f"{fp.name}: {m.group(0)}")
+
+    passed = not (issues or orphan_charts or missing_from_readme or readme_count_mismatches or hardcoded_pbi_paths)
+    return {
+        "status": "PASS" if passed else "REVIEW_REQUIRED",
+        "chart_count": len(chart_files),
+        "orphan_charts_missing_from_script": orphan_charts,
+        "images_missing_from_readme": missing_from_readme,
+        "readme_count_mismatches": readme_count_mismatches,
+        "hardcoded_powerbi_paths": hardcoded_pbi_paths,
+        "issues": issues,
+    }
+
+
 def audit_report(
     report_md_path: str,
     summary_json_path: str,
     check_pii: bool = True,
     rel_tol: float = 1e-3,
     abs_tol: float = 0.05,
+    charts_dir: str = "",
+    charts_script: str = "",
+    readme_path: str = "",
+    powerbi_dir: str = "",
 ) -> dict[str, Any]:
     """Cross-check report numbers against verified JSON state and scan for raw PII leaks."""
     rep_path = Path(report_md_path)
@@ -202,9 +297,20 @@ def audit_report(
                 unverified.append(raw_token)
 
     pii_leaks = scan_pii_leaks(report_text) if check_pii else []
-    passed = not unverified and not pii_leaks
 
-    return {
+    artifact_result: dict[str, Any] | None = None
+    if any((charts_dir, charts_script, readme_path, powerbi_dir)):
+        artifact_result = audit_artifacts(
+            charts_dir=charts_dir,
+            charts_script=charts_script,
+            readme_path=readme_path,
+            powerbi_dir=powerbi_dir,
+        )
+
+    artifacts_ok = artifact_result is None or artifact_result.get("status") == "PASS"
+    passed = not unverified and not pii_leaks and artifacts_ok
+
+    result: dict[str, Any] = {
         "status": "PASS" if passed else "REVIEW_REQUIRED",
         "checked_report": str(rep_path),
         "verified_against": str(sum_path),
@@ -212,17 +318,24 @@ def audit_report(
         "unverified_numbers": sorted(unverified),
         "pii_leaks": pii_leaks,
     }
+    if artifact_result is not None:
+        result["artifact_audit"] = artifact_result
+    return result
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Audit Executive Report numbers against verified EDA JSON and scan for PII leaks."
+        description="Audit Executive Report numbers against verified EDA JSON, scan for PII leaks, and verify artifact reproducibility."
     )
     parser.add_argument("report", help="Path to EXECUTIVE_REPORT.md")
     parser.add_argument("--summary", required=True, help="Path to 03_eda_summary.json")
     parser.add_argument("--rel-tol", type=float, default=1e-3, help="Relative numeric tolerance (default: 0.001)")
     parser.add_argument("--abs-tol", type=float, default=0.05, help="Absolute numeric tolerance (default: 0.05)")
     parser.add_argument("--skip-pii-check", action="store_true", help="Skip scanning report text for raw PII leaks")
+    parser.add_argument("--charts-dir", default="", help="Optional charts/images directory to verify reproducibility")
+    parser.add_argument("--charts-script", default="", help="Optional chart generation script (e.g. src/generate_charts.py)")
+    parser.add_argument("--readme", default="", help="Optional README.md to verify chart references and counts")
+    parser.add_argument("--powerbi-dir", default="", help="Optional Power BI folder to detect hardcoded local paths")
     args = parser.parse_args()
 
     result = audit_report(
@@ -231,6 +344,10 @@ def main() -> None:
         check_pii=not args.skip_pii_check,
         rel_tol=args.rel_tol,
         abs_tol=args.abs_tol,
+        charts_dir=args.charts_dir,
+        charts_script=args.charts_script,
+        readme_path=args.readme,
+        powerbi_dir=args.powerbi_dir,
     )
 
     if "error" in result:

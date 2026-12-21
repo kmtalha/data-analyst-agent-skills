@@ -391,6 +391,20 @@ def _merge_measures(auto_measures: list[dict[str, str]], spec_measures: list[dic
     return merged
 
 
+def _render_expressions_tmdl(data_folder_default: str) -> str:
+    """Generate TMDL Power Query Parameter so .pbip refreshes cleanly on any machine."""
+    escaped = _m_escape(data_folder_default)
+    return "\n".join([
+        f'expression DataFolderPath = "{escaped}" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]',
+        f"\tlineageTag: {_new_guid()}",
+        "",
+        "\tannotation PBI_NavigationStepName = Navigation",
+        "",
+        "\tannotation PBI_ResultType = Text",
+        "",
+    ])
+
+
 def _render_fact_tmdl(
     table_name: str,
     df: pd.DataFrame,
@@ -428,7 +442,7 @@ def _render_fact_tmdl(
         lines.append("\t\tannotation SummarizationSetBy = Automatic")
         lines.append("")
 
-    csv_path_str = _m_escape(str(csv_abs_path.resolve()))
+    csv_filename = _m_escape(csv_abs_path.name)
     col_count = len(df.columns)
     type_list = ", ".join(m_type_pairs)
 
@@ -437,7 +451,8 @@ def _render_fact_tmdl(
         "\t\tmode: import",
         "\t\tsource =",
         "\t\t\t\tlet",
-        f'\t\t\t\t\tSource = Csv.Document(File.Contents("{csv_path_str}"), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
+        f'\t\t\t\t\tFilePath = Text.TrimEnd(DataFolderPath, "\\/") & "\\" & "{csv_filename}",',
+        f'\t\t\t\t\tSource = Csv.Document(File.Contents(FilePath), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
         '\t\t\t\t\t#"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),',
         f'\t\t\t\t\t#"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{{type_list}}})',
         "\t\t\t\tin",
@@ -1552,6 +1567,8 @@ def generate_pbip_project(
     header_color: str = "",
     accent_color: str = "",
     spec_path: str = "",
+    data_folder: str = "",
+    use_local_path: bool = False,
     report_format: str = "legacy",
 ) -> dict[str, Any]:
     """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + Retina PNG Wallpaper)."""
@@ -1662,7 +1679,7 @@ def generate_pbip_project(
         "\t\tlegacyRedirects",
         "\t\treturnErrorValuesAsNull",
         "",
-        f'\tannotation PBI_QueryOrder = ["{safe_table}"]',
+        f'\tannotation PBI_QueryOrder = ["DataFolderPath", "{safe_table}"]',
         "",
         f"ref table {_tmdl_quote(safe_table)}",
     ]
@@ -1672,6 +1689,15 @@ def generate_pbip_project(
     model_lines.append("")
     (sm_def / "model.tmdl").write_text("\n".join(model_lines), encoding="utf-8")
     (sm_cultures / "en-US.tmdl").write_text("cultureInfo en-US\n", encoding="utf-8")
+
+    # Portable Power Query parameter (never leaks personal F:\... paths by default!)
+    if data_folder:
+        eff_data_folder = data_folder
+    elif use_local_path:
+        eff_data_folder = str(src.resolve().parent)
+    else:
+        eff_data_folder = r"C:\path\to\your\data"
+    (sm_def / "expressions.tmdl").write_text(_render_expressions_tmdl(eff_data_folder), encoding="utf-8")
 
     (sm_tables / f"{safe_table}.tmdl").write_text(
         _render_fact_tmdl(safe_table, df, src, roles["date_cols"], measures),
@@ -1735,9 +1761,10 @@ def generate_pbip_project(
     guide_path.write_text(
         f"# How to Open `{safe_project}.pbip` in Power BI Desktop\n\n"
         f"1. Double-click **`{safe_project}.pbip`** to open directly in **Power BI Desktop** (no preview flags needed!).\n"
-        f"2. Click **Refresh** on the Home ribbon to load `{src.name}` into the semantic model.\n"
-        f"3. Use the **left SaaS navigation sidebar** (Ctrl+Click in Desktop, single click in Service) to switch across **{'**, **'.join(pages_created)}**.\n"
-        f"4. *(Optional)* Use **File → Save As** to export a single-file `.pbix` for sharing.\n",
+        f"2. *(First time on a new machine)* Go to **Home → Transform data → Edit parameters** and set **`DataFolderPath`** to the local folder containing **`{src.name}`**, then click **OK**.\n"
+        f"3. Click **Refresh** on the Home ribbon to load `{src.name}` into the semantic model.\n"
+        f"4. Use the **left SaaS navigation sidebar** (Ctrl+Click in Desktop, single click in Service) to switch across **{'**, **'.join(pages_created)}**.\n"
+        f"5. *(Optional)* Use **File → Save As** to export a single-file `.pbix` for sharing.\n",
         encoding="utf-8",
     )
 
@@ -1746,6 +1773,7 @@ def generate_pbip_project(
         "format": fmt,
         "palette": palette_key,
         "title": display_title,
+        "data_folder_parameter": eff_data_folder,
         "pbip_file": str(pbip_file.resolve()),
         "semantic_model_dir": str(sm_dir.resolve()),
         "report_dir": str(rep_dir.resolve()),
@@ -1773,6 +1801,12 @@ def main() -> None:
     parser.add_argument("--palette", choices=sorted(PALETTES.keys()), default="corporate", help="Industry color palette")
     parser.add_argument("--header-color", default="", help="Optional custom brand hex for sidebar/header (e.g. #111827)")
     parser.add_argument("--accent-color", default="", help="Optional custom brand hex for primary accent (e.g. #E11D48)")
+    parser.add_argument("--data-folder", default="", help="Default value for Power Query DataFolderPath parameter")
+    parser.add_argument(
+        "--use-local-path",
+        action="store_true",
+        help="Pre-fill DataFolderPath with the local CSV parent folder (omit when publishing to GitHub)",
+    )
     parser.add_argument("--format", dest="report_format", choices=["legacy", "pbir"], default="legacy", help="Report format")
     args = parser.parse_args()
 
@@ -1788,6 +1822,8 @@ def main() -> None:
         header_color=args.header_color,
         accent_color=args.accent_color,
         spec_path=args.spec,
+        data_folder=args.data_folder,
+        use_local_path=args.use_local_path,
         report_format=args.report_format,
     )
     if "error" in result:

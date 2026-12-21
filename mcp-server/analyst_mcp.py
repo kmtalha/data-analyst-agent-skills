@@ -57,12 +57,20 @@ def audit_report_numbers(
     report_md_path: str,
     summary_json_path: str,
     check_pii: bool = True,
+    charts_dir: str = "",
+    charts_script: str = "",
+    readme_path: str = "",
+    powerbi_dir: str = "",
 ) -> str:
-    """Cross-check numeric values in an Executive Report against verified numbers in 03_eda_summary.json and scan for raw PII leaks."""
+    """Cross-check numeric values in an Executive Report, scan for raw PII leaks, and optionally audit chart/README/Power BI reproducibility."""
     result = audit_report(
         report_md_path=report_md_path,
         summary_json_path=summary_json_path,
         check_pii=check_pii,
+        charts_dir=charts_dir,
+        charts_script=charts_script,
+        readme_path=readme_path,
+        powerbi_dir=powerbi_dir,
     )
     return json.dumps(result, indent=2)
 
@@ -80,9 +88,11 @@ def generate_powerbi_project(
     header_color: str = "",
     accent_color: str = "",
     spec_path: str = "",
+    data_folder: str = "",
+    use_local_path: bool = False,
     report_format: str = "legacy",
 ) -> str:
-    """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + 2x Retina PNG canvas wallpaper + custom spec) from a cleaned CSV file."""
+    """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + DataFolderPath parameter + 2x Retina PNG wallpaper) from a cleaned CSV file."""
     result = generate_pbip_project(
         csv_path=csv_path,
         output_dir=output_dir,
@@ -95,6 +105,8 @@ def generate_powerbi_project(
         header_color=header_color,
         accent_color=accent_color,
         spec_path=spec_path,
+        data_folder=data_folder,
+        use_local_path=use_local_path,
         report_format=report_format,
     )
     return json.dumps(result, indent=2)

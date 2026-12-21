@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/Skills-6%20Modular%20Agents-22D3EE.svg" alt="6 Modular Agent Skills" />
   <img src="https://img.shields.io/badge/MCP%20Tools-5%20Local%20Tools-6366F1.svg" alt="5 Local MCP Tools" />
-  <img src="https://img.shields.io/badge/Tests-34%20Passing-10B981.svg" alt="34 Passing Tests" />
+  <img src="https://img.shields.io/badge/Tests-36%20Passing-10B981.svg" alt="36 Passing Tests" />
 </p>
 
 Turn any AI coding agent into a **deterministic, zero-hallucination senior data analyst** — profile CSV, Parquet, JSON, and multi-sheet Excel (`.xlsx`) datasets via single-pass **DuckDB `SUMMARIZE`**, automatically **salted SHA-256 mask PII** before reading rows, enforce a **Semantic Layer (`metrics.yaml`)** and **3 Human-in-the-Loop (HITL) Gates**, run code-verified **Descriptive / Diagnostic / Inferential / Predictive** analytics, generate **high-DPI charts, formula-driven Excel workbooks, read-only SQL, and Power BI Star Schema + DAX + Mobile Layouts**, deliver **Dual Output (Zero-Code Executive Report + Reproducible Technical Pack)**, and cross-check every reported number & scan for raw PII leaks through an independent **Critic / Auditor Agent**.
@@ -253,7 +253,7 @@ Yes. Edit [`skills/data-prep-etl/references/metrics.yaml`](skills/data-prep-etl/
 ├── sample_data/
 │   └── sample_sales.csv                 # 200-row synthetic e-commerce dataset with PII & edge cases
 ├── tests/
-│   └── test_suite.py                    # 34 automated pytest unit tests
+│   └── test_suite.py                    # 36 automated pytest unit tests
 ├── install.ps1                          # 1-line Windows PowerShell remote installer
 ├── install.sh                           # 1-line macOS / Linux Bash remote installer
 ├── SKILLS_CATALOG.md                    # Visual catalog & quick-start guide
