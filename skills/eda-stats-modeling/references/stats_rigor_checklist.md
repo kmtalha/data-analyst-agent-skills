@@ -15,10 +15,10 @@ Apply these 6 verification checks on every Full Mode analysis so findings hold u
   - Confirm parametric T-test / ANOVA findings with **Mann-Whitney U** (2 groups) or **Kruskal-Wallis H** (3+ groups).
 - Report **95% Confidence Intervals** (analytical or bootstrap) for all headline group differences and lifts.
 
-## 3. Confounding & Multicollinearity Control
+## 3. Confounding, Binary Targets & Multicollinearity Control
 - **Never** declare a 2-group correlation a causal root cause without controlling for confounders.
-- Fit a **Multivariate OLS with HC3 heteroskedasticity-robust standard errors** (`statsmodels` `cov_type="HC3"`) or multivariate logistic regression controlling for operational, size, and category covariates (e.g., delay, lead time, `log(revenue)`, `item_qty`, category).
-- Compute **VIF (Variance Inflation Factor)** on numeric predictors and flag any feature with `VIF > 5`.
+- **Match Model Family to Target Type:** For continuous outcomes, fit **Multivariate OLS with HC3 robust SE** (`cov_type="HC3"`). For **binary outcomes** (e.g., Churn, Fraud, Conversion), use **Multivariate Logistic Regression (average marginal effects / odds ratios)** as the primary confounding model—never rely solely on a Linear Probability Model without reporting out-of-bounds `[0, 1]` predictions and verifying against Logit.
+- **Multicollinearity Interpretation Rule (Critical):** Compute **VIF** on numeric predictors and flag any feature with `VIF > 5`. If a predictor has `VIF > 5` AND `p > 0.05`, **NEVER** claim *"this variable is not a driver / has no effect"*—high VIF inflates standard errors and makes the isolated effect **unidentifiable in observational data** (state explicitly that a controlled A/B experiment is required to isolate it).
 
 ## 4. Right-Censoring Check (Repeat, Churn & Retention)
 - On bounded time-window datasets, recently acquired customers have not had enough time to repeat or churn.
@@ -27,13 +27,14 @@ Apply these 6 verification checks on every Full Mode analysis so findings hold u
 ## 5. Honest ML Validation, Threshold Tuning & Feature-Timing Framing
 - **Temporal Split (Mandatory for time-ordered data):** Never rely solely on random 80/20 splits (which leak future trends). Train on earlier dates and evaluate on a strictly later out-of-time holdout period.
 - **Baseline Comparison (Mandatory):** Always evaluate a simple interpretable baseline (e.g., `LogisticRegression` for classification or `Ridge`/mean baseline for regression) alongside tree models (`HistGradientBoosting`) so the actual lift is transparent.
-- **Imbalanced Threshold Tuning (Mandatory when positive rate < 25%):** Never stop at default `0.5` probability threshold (which yields artificially tiny Recall on rare events). Tune the decision threshold on the Precision-Recall curve (e.g., max F1 or top-decile risk capture) and report **PR-AUC**, **ROC-AUC**, and **tuned Precision / Recall / F1**.
+- **Imbalanced Threshold Tuning & Consistency (Mandatory when positive rate < 25%):** Never stop at default `0.5` probability threshold, and **never silently override** the tuned threshold downstream (e.g., `max(best_threshold, 0.50)`). If business operations use a 2-tier cutoff (e.g., `>= 0.50` for high-cost outreach and `0.35–0.50` for automated email), define and report **both** tiers explicitly and consistently across code and reports.
+- **Probability Calibration & Net ROI (Mandatory for Dollar Impact):** Before multiplying predicted probabilities by revenue/ARR, verify calibration (**Brier score** + calibration curve / `CalibratedClassifierCV`). **Never** label gross saved revenue as `"ROI"`—always compute **Net ROI** subtracting outreach, discount/incentive, and false-positive costs across the full targeted cohort (both True Positives and False Positives).
 - **Pre-Event vs. Post-Mortem Diagnostic Framing:** Explicitly inspect feature timing. If predictors include post-event variables (e.g., `delivery_delay_avg`, `delivery_lead_time_avg`), label the model clearly as a **post-event diagnostic / root-cause risk model**, NOT a checkout-time predictor.
 - **Non-Linear Drivers:** Compute **Permutation Importance** on the out-of-time test set to surface non-linear drivers (e.g., `item_qty`, threshold cliffs) missed by linear models.
 
-## 6. Modular Code & Automated Pipeline Tests
-- **No Monolithic Functions:** Structure `eda_analysis.py` into small, focused functions (`< 80` lines each: e.g., `reconcile_grains()`, `analyze_segments()`, `run_confounding_ols()`, `train_and_tune_models()`), orchestrated by a short `main()`.
-- **Automated Verification (`tests/test_pipeline.py`):** Generate a lightweight `pytest` file verifying cleaned row counts, zero raw PII in processed data, and `0.00` cross-grain accounting reconciliation.
+## 6. Modular Code & Fresh-Clone Safe Pipeline Tests
+- **No Monolithic Functions:** Structure `eda_analysis.py` into small, focused functions (`< 80` lines each: e.g., `reconcile_grains()`, `analyze_segments()`, `run_confounding_model()`, `train_and_tune_models()`), orchestrated by a short `main()`.
+- **Fresh-Clone Safe Tests (`tests/test_pipeline.py`):** Generate a lightweight `pytest` suite verifying cleaned row counts, zero raw PII, and `0.00` cross-grain accounting reconciliation. Tests **MUST pass on a fresh git clone** (never depend exclusively on gitignored `analysis/state/` files).
 
 ## 7. Verified State Output (`03_eda_summary.json`)
 Persist reconciliation deltas, 95% CIs, non-parametric p-values, HC3 controlled effects, VIFs, matured-cohort rates, baseline vs. tuned out-of-time ML scores (including chosen threshold & feature-timing classification), and permutation importance scores into `./analysis/state/03_eda_summary.json` so `executive-reporting` and `analysis-auditor` read exact verified values.

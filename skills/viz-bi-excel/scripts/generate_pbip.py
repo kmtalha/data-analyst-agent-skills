@@ -127,9 +127,10 @@ PALETTES: dict[str, dict[str, Any]] = {
 }
 
 NON_ADDITIVE_RE = re.compile(
-    r"(_pct$|_percent$|_ratio$|_rate$|_share$|_index$|_score$|_rating$|_avg$|_mean$|^is_|^has_|percentage|ratio|rate$)",
+    r"(_pct$|_percent$|_ratio$|_rate$|_share$|_index$|_score$|_rating$|_avg$|_mean$|^is_|^has_|_flag$|senior_?citizen|percentage|ratio|rate$)",
     re.IGNORECASE,
 )
+INT_COUNT_RE = re.compile(r"(_count$|_cnt$|_qty$|quantity|units|items|orders|calls|tickets)", re.IGNORECASE)
 
 
 def _new_guid() -> str:
@@ -350,11 +351,12 @@ def _build_auto_measures(
         })
 
     for col in additive_cols[1:3]:
+        fmt = "#,0" if INT_COUNT_RE.search(col) else "#,0.00"
         measures.append({
             "name": f"Total {_human_label(col)}",
             "expression": f"SUM({tq}[{col}])",
-            "format": "#,0.00",
-            "icon": "revenue",
+            "format": fmt,
+            "icon": "orders" if INT_COUNT_RE.search(col) else "revenue",
         })
 
     for col in rate_or_score_cols[:2]:
@@ -369,7 +371,12 @@ def _build_auto_measures(
     return measures
 
 
-def _merge_measures(auto_measures: list[dict[str, str]], spec_measures: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+def _merge_measures(
+    auto_measures: list[dict[str, str]],
+    spec_measures: list[dict[str, Any]] | None,
+    include_auto_with_spec: bool = False,
+) -> list[dict[str, str]]:
+    """When curated spec measures are provided, emit ONLY those (no noisy boilerplate auto-measures)."""
     if not spec_measures:
         return auto_measures
     merged: list[dict[str, str]] = []
@@ -384,10 +391,11 @@ def _merge_measures(auto_measures: list[dict[str, str]], spec_measures: list[dic
                 "icon": str(m.get("icon", "revenue")),
             })
             seen.add(name)
-    for m in auto_measures:
-        if m["name"] not in seen:
-            merged.append(m)
-            seen.add(m["name"])
+    if include_auto_with_spec:
+        for m in auto_measures:
+            if m["name"] not in seen:
+                merged.append(m)
+                seen.add(m["name"])
     return merged
 
 

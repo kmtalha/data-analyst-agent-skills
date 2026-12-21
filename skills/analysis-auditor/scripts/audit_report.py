@@ -146,6 +146,14 @@ CHART_COUNT_CLAIM_RE = re.compile(
     r"\b(\d+)\s+(?:high-?dpi\s+)?(?:png\s+)?charts?\b",
     re.IGNORECASE,
 )
+AI_BOILERPLATE_RE = re.compile(
+    r"(Suggested\s+GitHub(?:\s+Repository)?\s+Topics|DEV_WALKTHROUGH\.md|\[Insert\s+Screenshot[^\]]*\])",
+    re.IGNORECASE,
+)
+DASHBOARD_IMG_RE = re.compile(
+    r"!\[[^\]]*\]\([^)]*(?:dashboard|powerbi|pbi)[^)]*\.(?:png|jpg|jpeg|gif|webp)\)",
+    re.IGNORECASE,
+)
 
 
 def audit_artifacts(
@@ -154,13 +162,30 @@ def audit_artifacts(
     readme_path: str = "",
     powerbi_dir: str = "",
 ) -> dict[str, Any]:
-    """Verify chart reproducibility, README gallery/count consistency, and portable Power BI paths."""
+    """Verify chart reproducibility, README gallery/hygiene/count consistency, and portable Power BI paths."""
     issues: list[str] = []
     orphan_charts: list[str] = []
     missing_from_readme: list[str] = []
     readme_count_mismatches: list[str] = []
     hardcoded_pbi_paths: list[str] = []
+    public_hygiene_flags: list[str] = []
     chart_files: list[str] = []
+
+    rm_text = ""
+    if readme_path:
+        rm_path = Path(readme_path)
+        if not rm_path.exists():
+            issues.append(f"README file not found: {readme_path}")
+        else:
+            rm_text = rm_path.read_text(encoding="utf-8", errors="ignore")
+            for bm in AI_BOILERPLATE_RE.finditer(rm_text):
+                flag = f"README contains public-hygiene / AI-boilerplate artifact: '{bm.group(1)}'"
+                if flag not in public_hygiene_flags:
+                    public_hygiene_flags.append(flag)
+            if (rm_path.parent / "DEV_WALKTHROUGH.md").exists():
+                public_hygiene_flags.append(
+                    "DEV_WALKTHROUGH.md found in public repository root (move private study notes to gitignored ./analysis/)."
+                )
 
     if charts_dir:
         cdir = Path(charts_dir)
@@ -171,7 +196,6 @@ def audit_artifacts(
                 p.name for p in cdir.iterdir()
                 if p.is_file() and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".svg"}
             )
-            # Separate Power BI UI screenshots from scripted analytical charts
             chart_files = [
                 f for f in all_imgs
                 if not re.match(r"^(dashboard|powerbi|pbi)_", f, re.IGNORECASE)
@@ -188,22 +212,17 @@ def audit_artifacts(
                         if fname not in script_text and stem not in script_text:
                             orphan_charts.append(fname)
 
-            if readme_path:
-                rm_path = Path(readme_path)
-                if not rm_path.exists():
-                    issues.append(f"README file not found: {readme_path}")
-                else:
-                    rm_text = rm_path.read_text(encoding="utf-8", errors="ignore")
-                    for fname in all_imgs:
-                        if fname not in rm_text:
-                            missing_from_readme.append(fname)
-                    actual_chart_count = len(chart_files)
-                    for match in CHART_COUNT_CLAIM_RE.finditer(rm_text):
-                        claimed = int(match.group(1))
-                        if claimed != actual_chart_count and claimed != len(all_imgs):
-                            readme_count_mismatches.append(
-                                f"README claims '{match.group(0)}' but found {actual_chart_count} analytical charts ({len(all_imgs)} total images)"
-                            )
+            if rm_text:
+                for fname in all_imgs:
+                    if fname not in rm_text:
+                        missing_from_readme.append(fname)
+                actual_chart_count = len(chart_files)
+                for match in CHART_COUNT_CLAIM_RE.finditer(rm_text):
+                    claimed = int(match.group(1))
+                    if claimed != actual_chart_count and claimed != len(all_imgs):
+                        readme_count_mismatches.append(
+                            f"README claims '{match.group(0)}' but found {actual_chart_count} analytical charts ({len(all_imgs)} total images)"
+                        )
 
     if powerbi_dir:
         pdir = Path(powerbi_dir)
@@ -215,8 +234,19 @@ def audit_artifacts(
                     text = fp.read_text(encoding="utf-8", errors="ignore")
                     for m in HARDCODED_FILE_CONTENTS_RE.finditer(text):
                         hardcoded_pbi_paths.append(f"{fp.name}: {m.group(0)}")
+            if rm_text and list(pdir.rglob("*.pbip")) and not DASHBOARD_IMG_RE.search(rm_text):
+                public_hygiene_flags.append(
+                    "Power BI .pbip project exists but README.md embeds zero dashboard preview screenshots."
+                )
 
-    passed = not (issues or orphan_charts or missing_from_readme or readme_count_mismatches or hardcoded_pbi_paths)
+    passed = not (
+        issues
+        or orphan_charts
+        or missing_from_readme
+        or readme_count_mismatches
+        or hardcoded_pbi_paths
+        or public_hygiene_flags
+    )
     return {
         "status": "PASS" if passed else "REVIEW_REQUIRED",
         "chart_count": len(chart_files),
@@ -224,6 +254,7 @@ def audit_artifacts(
         "images_missing_from_readme": missing_from_readme,
         "readme_count_mismatches": readme_count_mismatches,
         "hardcoded_powerbi_paths": hardcoded_pbi_paths,
+        "public_hygiene_flags": public_hygiene_flags,
         "issues": issues,
     }
 

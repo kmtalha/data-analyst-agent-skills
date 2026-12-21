@@ -254,7 +254,13 @@ class TestReportAuditorAndPiiScanner:
         script.write_text("save('01_rev.png')\nsave('02_cat.png')\n", encoding="utf-8")
 
         readme = tmp_path / "README.md"
-        readme.write_text("Includes 2 Charts.\n![c1](images/01_rev.png)\n![c2](images/02_cat.png)\n", encoding="utf-8")
+        readme.write_text(
+            "Includes 2 Charts.\n"
+            "![c1](images/01_rev.png)\n"
+            "![c2](images/02_cat.png)\n"
+            "![Power BI Overview](images/dashboard_overview.png)\n",
+            encoding="utf-8",
+        )
 
         pbi_dir = tmp_path / "powerbi"
         generate_pbip_project(str(SAMPLE_CSV), str(pbi_dir), project_name="Clean_BI")
@@ -267,6 +273,26 @@ class TestReportAuditorAndPiiScanner:
         )
         assert res["status"] == "PASS", res
         assert res["hardcoded_powerbi_paths"] == []
+        assert res["public_hygiene_flags"] == []
+
+    def test_artifact_auditor_catches_public_hygiene_and_missing_pbi_screenshot(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        (tmp_path / "DEV_WALKTHROUGH.md").write_text("Private study notes\n", encoding="utf-8")
+        readme = tmp_path / "README.md"
+        readme.write_text(
+            "# Project\nSee DEV_WALKTHROUGH.md\n## Suggested GitHub Repository Topics\n",
+            encoding="utf-8",
+        )
+        pbi_dir = tmp_path / "powerbi"
+        generate_pbip_project(str(SAMPLE_CSV), str(pbi_dir), project_name="Demo_BI")
+
+        res = audit_artifacts(readme_path=str(readme), powerbi_dir=str(pbi_dir))
+        assert res["status"] == "REVIEW_REQUIRED"
+        flags_joined = " | ".join(res["public_hygiene_flags"])
+        assert "DEV_WALKTHROUGH.md" in flags_joined
+        assert "Suggested GitHub Repository Topics" in flags_joined
+        assert "zero dashboard preview screenshots" in flags_joined
 
 
 class TestPowerBiPbipGenerator:
@@ -467,7 +493,8 @@ class TestPowerBiPbipGenerator:
         res = generate_pbip_project(str(SAMPLE_CSV), str(out_dir), project_name="FinPulse_BI", spec_path=str(spec_file))
         assert res["status"] == "success"
         assert res["pages"] == ["Executive Pulse", "Portfolio Risk"]
-        assert "Net GMV" in res["measures"]
+        # Curated-only: no noisy boilerplate auto-measures appended when spec defines measures!
+        assert res["measures"] == ["Net GMV", "Order Volume"]
         theme = json.loads(
             (out_dir / "FinPulse_BI.Report" / "StaticResources" / "RegisteredResources" / "ExecutiveTheme.json").read_text(
                 encoding="utf-8"

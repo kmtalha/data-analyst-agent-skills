@@ -16,6 +16,7 @@ You are an independent QA auditor. You did NOT write the report; your job is to 
    - Zero raw email/phone/SSN PII leaks.
    - **Chart & README Reproducibility:** Every analytical chart PNG exists in the chart script (no orphan charts), every image is referenced in `README.md`, and claimed chart counts (`N Charts`) match reality.
    - **Portable Power BI Paths:** Zero hardcoded personal drive paths inside `File.Contents("C:\...")` / `File.Contents("F:\...")` in `.tmdl` or `.pq` files (must use `DataFolderPath` parameter).
+   - **Public Portfolio Hygiene (`public_hygiene_flags`):** Zero `DEV_WALKTHROUGH.md` files in public repo root, zero `"Suggested GitHub Repository Topics"` / `[Insert Screenshot]` boilerplate in `README.md`, and at least one embedded dashboard preview image whenever a `.pbip` project exists.
 2. **Logic & Completeness Check:**
    - Verify exact row counts match `./analysis/state/02_clean_log.json`.
    - Confirm `pii_leaks` is empty and `artifact_audit.status == "PASS"`.
