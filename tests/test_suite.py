@@ -309,6 +309,7 @@ class TestPowerBiPbipGenerator:
 
         fact_tmdl = (sm / "definition" / "tables" / "FactSales.tmdl").read_text(encoding="utf-8")
         assert "\tpartition FactSales = m" in fact_tmdl
+        assert 'Text.TrimEnd(DataFolderPath, {"\\", "/"})' in fact_tmdl
         assert "Csv.Document(File.Contents(FilePath)" in fact_tmdl
         assert "DataFolderPath" in fact_tmdl
         assert "DIVIDE(" in fact_tmdl

@@ -451,7 +451,7 @@ def _render_fact_tmdl(
         "\t\tmode: import",
         "\t\tsource =",
         "\t\t\t\tlet",
-        f'\t\t\t\t\tFilePath = Text.TrimEnd(DataFolderPath, "\\/") & "\\" & "{csv_filename}",',
+        f'\t\t\t\t\tFilePath = Text.TrimEnd(DataFolderPath, {{"\\", "/"}}) & "\\" & "{csv_filename}",',
         f'\t\t\t\t\tSource = Csv.Document(File.Contents(FilePath), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
         '\t\t\t\t\t#"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),',
         f'\t\t\t\t\t#"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{{type_list}}})',
