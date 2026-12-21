@@ -14,12 +14,12 @@
 - `skills/eda-stats-modeling/SKILL.md`: Zero-LLM-Math statistician-grade Descriptive, Diagnostic, Inferential (non-parametric, 95% CIs, HC3 multivariate confounding, right-censoring) & Predictive (temporal split, PR-AUC, permutation importance) analytics with `skills/eda-stats-modeling/references/stats_rigor_checklist.md`, outputting `./analysis/state/03_eda_summary.json`.
 - `skills/viz-bi-excel/SKILL.md`: Editorial high-DPI charts, formula-driven `.xlsx` workbooks, Read-only SQL, SaaS-grade Power BI Desktop `.pbip` with 2x Retina PNG canvas wallpaper & `--spec` blueprint (`skills/viz-bi-excel/scripts/generate_pbip.py`, `skills/viz-bi-excel/scripts/canvas_designer.py`), FT/IBCS design guide (`skills/viz-bi-excel/references/visual_design_guide.md`), DAX/M rules (`skills/viz-bi-excel/references/sql_dax_rules.md`), and HITL Gate 3.
 - `skills/executive-reporting/SKILL.md`: Dual Output — zero-code `./analysis/EXECUTIVE_REPORT.md` for management + reproducible `./technical_pack/README.md` for dev/BI teams.
-- `skills/analysis-auditor/SKILL.md`: Independent Critic Agent verifying reported numbers & PII leaks via bundled stdlib CLI `skills/analysis-auditor/scripts/audit_report.py`, enforcing Circuit Breaker (max 2 retries), generating `./analysis/AUDIT_LOG.md`, with benchmark suite `skills/analysis-auditor/tests/golden_eval.md`.
+- `skills/analysis-auditor/SKILL.md`: Independent Critic Agent verifying reported numbers, PII leaks, chart-script reproducibility, README chart counts & portable Power BI paths via bundled stdlib CLI `skills/analysis-auditor/scripts/audit_report.py`, enforcing Circuit Breaker (max 2 retries), generating `./analysis/AUDIT_LOG.md`, with benchmark suite `skills/analysis-auditor/tests/golden_eval.md`.
 
 ## Local MCP Server (`mcp-server/`)
 - `mcp-server/analyst_mcp.py`: Stdio FastMCP server exposing `profile_dataset`, `mask_pii_csv`, `run_readonly_sql`, `audit_report_numbers`, and `generate_powerbi_project`.
-- `mcp-server/analyst_core.py`: Shared deterministic core (single-pass DuckDB `SUMMARIZE` + multi-sheet Excel profiling, leading-zero-safe salted SHA-256 PII masking, strict allowlist read-only SQL validation, sign/rounding-aware numeric auditor + PII leak scanner).
-- `mcp-server/pbip_builder.py`: Deterministic Power BI Desktop Project (`.pbip` + TMDL + PBIR) generator with Power Query M, `DimDate`, DAX measures, KPI cards, charts & slicers.
+- `mcp-server/analyst_core.py`: Shared re-export layer over `skills/data-prep-etl/scripts/data_tools.py` and `skills/analysis-auditor/scripts/audit_report.py`.
+- `mcp-server/pbip_builder.py`: Shared re-export layer over `skills/viz-bi-excel/scripts/generate_pbip.py` (portable `DataFolderPath` Power Query parameter, 2x Retina PNG SaaS canvas wallpaper, `DimDate`, DAX measures, Combo/Scatter/Treemap/Matrix visuals).
 
 ## CLI Utilities, Sample Data & Tests
 - `scripts/setup_mcp.py`: 1-command `.venv`, MCP config registration, and global skill installation (`--install-skills`).
@@ -31,5 +31,5 @@
 
 ## Documentation
 - `README.md`: Overview, 1-line install, comparison table, Mermaid workflow diagram, example prompts, FAQ.
-- `SKILLS_CATALOG.md`: Full catalog of all 6 skills and 4 MCP tools.
+- `SKILLS_CATALOG.md`: Full catalog of all 6 skills and 5 MCP tools.
 - `GITHUB_SEO_SETUP.md`: GitHub topics, About description, social preview, and release guide.

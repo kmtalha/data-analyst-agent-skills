@@ -45,7 +45,7 @@ Install all **6 modular skills + bundled standalone Python tools** (Power BI `.p
 npx skills add kmtalha/data-analyst-agent-skills -y
 ```
 
-*(Install lightweight Python libs if not already installed: `pip install pandas openpyxl duckdb`)*
+*(Install lightweight Python libs if not already installed: `pip install pandas openpyxl duckdb Pillow`)*
 
 ### Option 2: Full 1-Line Install (Skills + Local DuckDB/Excel MCP Server + `.venv`)
 
@@ -93,8 +93,8 @@ Generic single-prompt AI data analysis silently invents rounded math, leaks cust
 | **PII & Data Privacy** | Prints raw customer emails, phone numbers & NIDs | Auto-detects named & unnamed leading-zero PII columns and applies **salted SHA-256 masking** before inspection |
 | **SQL Safety** | Can accidentally run `DELETE`, `DROP`, or `COPY TO` | Strict **allowlist, single-statement read-only SQL** guard blocks all mutations, file writes & multi-statement injection |
 | **KPI Consistency** | Reinvents "Net Revenue" differently each prompt | Single source of truth via **Semantic Layer (`metrics.yaml`)** + **Blackboard State (`./analysis/state/*.json`)** |
-| **Excel & Power BI** | Generic advice or substitutes an `.html` mockup | Multi-sheet `.xlsx` workbooks + **real Power BI Desktop Projects (`.pbip` + TMDL + PBIR)** with Star Schema, DAX (`DIVIDE`/`VAR`), M-Query & Mobile Layout |
-| **Quality Assurance** | Agent grades its own report | Independent **Critic/Auditor Agent** cross-checks signs, rounding & raw PII leaks with a **Circuit Breaker (max 2 retries)** |
+| **Excel & Power BI** | Generic advice or substitutes an `.html` mockup | Multi-sheet `.xlsx` workbooks + **SaaS Power BI Desktop Projects (`.pbip` + TMDL + portable `DataFolderPath` parameter + 2x Retina PNG wallpaper)** |
+| **Quality Assurance** | Agent grades its own report | Independent **Critic/Auditor Agent** cross-checks numbers, signs, PII leaks, chart scripts, README counts & hardcoded Power BI paths (**Circuit Breaker: max 2 retries**) |
 | **Stakeholder Delivery** | Mixes code snippets into business summaries | **Dual Output**: zero-code `EXECUTIVE_REPORT.md` for management + reproducible `./technical_pack/` for dev/BI teams |
 
 ---
@@ -127,9 +127,9 @@ Every skill lives in [`skills/`](skills/) with progressive-disclosure YAML front
 | **Router** | [`analyst-router`](skills/analyst-router/SKILL.md) | Detects English/Bangla/Banglish, switches Fast Mode vs. Full Mode, loads `metrics.yaml`, enforces Blackboard State schemas, asks 3–4 smart analyst questions, and runs **HITL Gate 1** |
 | **Core 1** | [`data-prep-etl`](skills/data-prep-etl/SKILL.md) | Automatic salted PII masking, DuckDB/Excel quality auditing, reproducible cleaning (`clean_data.py`), Semantic Layer ([`metrics.yaml`](skills/data-prep-etl/references/metrics.yaml)), and **HITL Gate 2** |
 | **Core 2** | [`eda-stats-modeling`](skills/eda-stats-modeling/SKILL.md) | Statistician-grade Descriptive, Diagnostic, Inferential (non-parametric, 95% CIs, HC3 confounding, right-censoring) & Predictive (temporal split, PR-AUC, permutation importance) via [`stats_rigor_checklist.md`](skills/eda-stats-modeling/references/stats_rigor_checklist.md) |
-| **Core 3** | [`viz-bi-excel`](skills/viz-bi-excel/SKILL.md) | High-DPI charts, formula-driven Excel (`.xlsx`), Read-only SQL, Power BI Star Schema, DAX, Power Query (M), Mobile Layout ([`sql_dax_rules.md`](skills/viz-bi-excel/references/sql_dax_rules.md)), and **HITL Gate 3** |
-| **Core 4** | [`executive-reporting`](skills/executive-reporting/SKILL.md) | Dual Output: Zero-code `EXECUTIVE_REPORT.md` for management/clients + reproducible `./technical_pack/README.md` for dev & BI teams |
-| **Core 5** | [`analysis-auditor`](skills/analysis-auditor/SKILL.md) | Independent Critic Agent that cross-checks every number & scans for PII leaks via `audit_report.py` (Circuit Breaker: max 2 retries), generates `AUDIT_LOG.md`, and ships [`golden_eval.md`](skills/analysis-auditor/tests/golden_eval.md) |
+| **Core 3** | [`viz-bi-excel`](skills/viz-bi-excel/SKILL.md) | Editorial charts, formula-driven `.xlsx`, Read-only SQL, SaaS Power BI `.pbip` (2x Retina PNG wallpaper + portable `DataFolderPath` + `--spec` blueprints), [`visual_design_guide.md`](skills/viz-bi-excel/references/visual_design_guide.md), [`sql_dax_rules.md`](skills/viz-bi-excel/references/sql_dax_rules.md), and **HITL Gate 3** |
+| **Core 4** | [`executive-reporting`](skills/executive-reporting/SKILL.md) | Dual Output: Zero-code English-default `EXECUTIVE_REPORT.md` (+ optional Bangla `EXECUTIVE_REPORT_BN.md`) & reproducible `./technical_pack/README.md` |
+| **Core 5** | [`analysis-auditor`](skills/analysis-auditor/SKILL.md) | Independent Critic Agent verifying numbers, PII leaks, chart reproducibility, README counts & portable Power BI paths via `audit_report.py` (Circuit Breaker: max 2 retries), generating `AUDIT_LOG.md` & [`golden_eval.md`](skills/analysis-auditor/tests/golden_eval.md) |
 
 ---
 
@@ -164,8 +164,8 @@ All 5 deterministic tools run locally with **zero external API keys** via [`mcp-
 1. **`profile_dataset`** — Single-pass **DuckDB `SUMMARIZE`** profiler for CSV, Parquet, and JSON (returns row count, null %, distinct count, `min`, `max`, `avg`, `std`, and quartiles) plus multi-sheet **Excel (`.xlsx` / `.xls`)** profiling.
 2. **`mask_pii_csv`** — Reads CSVs as strings so leading-zero phone numbers/NIDs are preserved, auto-detects PII by header name and regex content, applies **salted SHA-256** (`MASKED_<hash>`), and refuses destructive in-place overwrites by default.
 3. **`run_readonly_sql`** — Strict allowlist (`SELECT`, `WITH`, `EXPLAIN`, `DESCRIBE`, `SHOW`, `SUMMARIZE`), single-statement DuckDB execution that blocks `DROP`, `DELETE`, `UPDATE`, `COPY`, `ATTACH`, `PRAGMA`, `INSTALL`, and `;` injection.
-4. **`audit_report_numbers` / `scripts/audit_report.py`** — Sign- and rounding-aware numeric verifier (handles `24.6789` → `24.7%`, `1.25M`, catches flipped signs like `-15.2%` vs. `+15.2%` and wrong single-digit `%`) plus automated raw email/phone/SSN leak scanning with redacted output.
-5. **`generate_powerbi_project` / `skills/viz-bi-excel/scripts/generate_pbip.py`** — Generates a **SaaS-grade, double-clickable Power BI Desktop Project (`.pbip` + TMDL + 2x Retina PNG canvas wallpaper + clickable sidebar navigation)** with zero preview flags required. Supports `--spec dashboard_spec.json` blueprints (custom DAX measures, Combo `lineClusteredColumnComboChart`, Scatter Bubble, Treemap, Top-N Ranked Bar, Matrix, Horizontal Slicers), 5 industry palettes (`corporate`, `ecommerce`, `fintech`, `healthcare`, `dark`) + custom brand hex overrides, multi-year `DimDate` (`YearMonthSort`), and FT Visual Vocabulary / IBCS standards ([`visual_design_guide.md`](skills/viz-bi-excel/references/visual_design_guide.md)):
+4. **`audit_report_numbers` / `skills/analysis-auditor/scripts/audit_report.py`** — Sign- and rounding-aware numeric verifier (handles `24.6789` → `24.7%`, `1.25M`, catches flipped signs like `-15.2%` vs. `+15.2%` and wrong single-digit `%`), raw email/phone/SSN leak scanner, plus `--charts-dir`, `--charts-script`, `--readme`, and `--powerbi-dir` checks for orphan charts, README mismatches, and hardcoded local Power BI paths.
+5. **`generate_powerbi_project` / `skills/viz-bi-excel/scripts/generate_pbip.py`** — Generates a **SaaS-grade, double-clickable Power BI Desktop Project (`.pbip` + TMDL + portable `DataFolderPath` Power Query parameter + 2x Retina PNG canvas wallpaper + clickable sidebar navigation)** with zero preview flags required. Supports `--spec dashboard_spec.json` blueprints (custom DAX measures, Combo `lineClusteredColumnComboChart`, Scatter Bubble, Treemap, Top-N Ranked Bar, Matrix, Horizontal Slicers), 5 industry palettes (`corporate`, `ecommerce`, `fintech`, `healthcare`, `dark`) + custom brand hex overrides, multi-year `DimDate` (`YearMonthSort`), and FT Visual Vocabulary / IBCS standards ([`visual_design_guide.md`](skills/viz-bi-excel/references/visual_design_guide.md)):
 
 ```bash
 # Generate a SaaS-grade Power BI Desktop Project (.pbip) with 2x Retina PNG wallpaper
@@ -182,7 +182,7 @@ python scripts/validate_skills.py
 
 ## Running Tests
 
-Validate all `SKILL.md` frontmatter files and run the full 28-test automated `pytest` suite (tests SQL guardrails, single-pass CSV/Excel profiling, salted leading-zero PII masking, sign/rounding numeric auditing, PII leak redaction, CLI exit codes, and skill installation using [`sample_data/sample_sales.csv`](sample_data/sample_sales.csv)):
+Validate all `SKILL.md` frontmatter files and run the full 36-test automated `pytest` suite (tests SQL guardrails, single-pass CSV/Excel profiling, salted leading-zero PII masking, sign/rounding numeric auditing, PII leak redaction, chart/README/Power BI reproducibility checks, portable `DataFolderPath` `.pbip` generation, Retina PNG wallpapers, `--spec` blueprints, and isolated `npx skills` standalone execution using [`sample_data/sample_sales.csv`](sample_data/sample_sales.csv)):
 
 ```bash
 python scripts/validate_skills.py
