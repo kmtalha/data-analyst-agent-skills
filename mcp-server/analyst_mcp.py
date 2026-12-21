@@ -88,11 +88,12 @@ def generate_powerbi_project(
     header_color: str = "",
     accent_color: str = "",
     spec_path: str = "",
+    star_schema_dir: str = "",
     data_folder: str = "",
     use_local_path: bool = False,
     report_format: str = "legacy",
 ) -> str:
-    """Generate a SaaS-grade Power BI Desktop Project (.pbip + TMDL + DataFolderPath parameter + 2x Retina PNG wallpaper) from a cleaned CSV file."""
+    """Generate a SaaS-grade Power BI Desktop Project (.pbip + Multi-Table Star Schema TMDL + DataFolderPath parameter + 2x Retina PNG wallpaper)."""
     result = generate_pbip_project(
         csv_path=csv_path,
         output_dir=output_dir,
@@ -105,6 +106,7 @@ def generate_powerbi_project(
         header_color=header_color,
         accent_color=accent_color,
         spec_path=spec_path,
+        star_schema_dir=star_schema_dir,
         data_folder=data_folder,
         use_local_path=use_local_path,
         report_format=report_format,

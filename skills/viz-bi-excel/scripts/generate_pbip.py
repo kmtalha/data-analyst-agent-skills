@@ -399,6 +399,88 @@ def _merge_measures(
     return merged
 
 
+def _pascal_table_name(stem: str) -> str:
+    """Convert 'dim_customers' -> 'DimCustomers', 'fact_billing' -> 'FactBilling'."""
+    parts = [p for p in re.split(r"[^A-Za-z0-9]+", stem) if p]
+    return "".join(p[:1].upper() + p[1:] for p in parts) or "DimTable"
+
+
+def _find_join_key(fact_df: pd.DataFrame, dim_df: pd.DataFrame) -> tuple[str, str] | None:
+    """Detect a clean 1-to-Many join key between fact_df and dim_df (preferring unique *_id / *_key cols)."""
+    fact_lookup = {str(c).lower(): str(c) for c in fact_df.columns}
+    candidates: list[tuple[int, str, str]] = []
+    for dcol in dim_df.columns:
+        dcol_str = str(dcol)
+        dlow = dcol_str.lower()
+        if dlow not in fact_lookup:
+            continue
+        series = dim_df[dcol].dropna()
+        if len(series) == 0 or series.nunique() != len(series):
+            continue  # Dimension join column must be unique for 1-to-Many
+        is_key_name = bool(re.search(r"(^id$|_id$|_key$|customerid|orderid|productid|sellerid|accountid)", dlow))
+        candidates.append((0 if is_key_name else 1, fact_lookup[dlow], dcol_str))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda t: (t[0], t[2].lower()))
+    return candidates[0][1], candidates[0][2]
+
+
+def _render_dim_table_tmdl(
+    table_name: str,
+    df: pd.DataFrame,
+    csv_abs_path: Path,
+    date_cols: list[str],
+    key_col: str | None = None,
+) -> str:
+    """Render a standalone Dimension table TMDL loaded via the portable DataFolderPath parameter."""
+    lines: list[str] = [
+        f"table {_tmdl_quote(table_name)}",
+        f"\tlineageTag: {_new_guid()}",
+        "",
+    ]
+    m_type_pairs: list[str] = []
+    for col in df.columns:
+        col_str = str(col)
+        is_date = col_str in date_cols
+        tmdl_type, m_type, fmt, summarize = _pandas_to_tmdl_and_m(df[col], is_date)
+        m_type_pairs.append(f'{{"{_m_escape(col_str)}", {m_type}}}')
+
+        lines.append(f"\tcolumn {_tmdl_quote(col_str)}")
+        lines.append(f"\t\tdataType: {tmdl_type}")
+        if key_col and col_str == key_col:
+            lines.append("\t\tisKey")
+        if fmt:
+            lines.append(f"\t\tformatString: {fmt}")
+        lines.append(f"\t\tlineageTag: {_new_guid()}")
+        lines.append(f"\t\tsummarizeBy: {summarize}")
+        lines.append(f"\t\tsourceColumn: {col_str}")
+        lines.append("")
+        lines.append("\t\tannotation SummarizationSetBy = Automatic")
+        lines.append("")
+
+    csv_filename = _m_escape(csv_abs_path.name)
+    col_count = len(df.columns)
+    type_list = ", ".join(m_type_pairs)
+    lines.extend([
+        f"\tpartition {_tmdl_quote(table_name)} = m",
+        "\t\tmode: import",
+        "\t\tsource =",
+        "\t\t\t\tlet",
+        f'\t\t\t\t\tFilePath = Text.TrimEnd(DataFolderPath, {{"\\", "/"}}) & "\\" & "{csv_filename}",',
+        f'\t\t\t\t\tSource = Csv.Document(File.Contents(FilePath), [Delimiter=",", Columns={col_count}, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),',
+        '\t\t\t\t\t#"Promoted Headers" = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),',
+        f'\t\t\t\t\t#"Changed Type" = Table.TransformColumnTypes(#"Promoted Headers", {{{type_list}}})',
+        "\t\t\t\tin",
+        '\t\t\t\t\t#"Changed Type"',
+        "",
+        "\t\tannotation PBI_NavigationStepName = Navigation",
+        "",
+        "\t\tannotation PBI_ResultType = Table",
+        "",
+    ])
+    return "\n".join(lines)
+
+
 def _render_expressions_tmdl(data_folder_default: str) -> str:
     """Generate TMDL Power Query Parameter so .pbip refreshes cleanly on any machine."""
     escaped = _m_escape(data_folder_default)
@@ -1575,6 +1657,7 @@ def generate_pbip_project(
     header_color: str = "",
     accent_color: str = "",
     spec_path: str = "",
+    star_schema_dir: str = "",
     data_folder: str = "",
     use_local_path: bool = False,
     report_format: str = "legacy",
@@ -1678,6 +1761,33 @@ def generate_pbip_project(
     )
     (sm_def / "database.tmdl").write_text("database\n\tcompatibilityLevel: 1567\n", encoding="utf-8")
 
+    # Optional Multi-Table Star Schema Discovery (dim_*.csv in star_schema_dir)
+    dim_tables_info: list[dict[str, Any]] = []
+    if star_schema_dir:
+        sdir = Path(star_schema_dir)
+        if not sdir.exists():
+            return {"error": f"Star schema directory not found: {star_schema_dir}"}
+        for dim_csv in sorted(sdir.glob("dim_*.csv")):
+            if dim_csv.resolve() == src.resolve():
+                continue
+            dim_df = pd.read_csv(dim_csv, nrows=5000)
+            if dim_df.empty or len(dim_df.columns) == 0:
+                continue
+            dname = _pascal_table_name(dim_csv.stem)
+            if dname.lower() in {safe_table.lower(), "dimdate"}:
+                continue
+            join_pair = _find_join_key(df, dim_df)
+            dim_tables_info.append({
+                "name": dname,
+                "csv_path": dim_csv,
+                "df": dim_df,
+                "date_cols": _infer_date_columns(dim_df),
+                "join_pair": join_pair,
+            })
+
+    query_order = ["DataFolderPath", safe_table] + [d["name"] for d in dim_tables_info]
+    query_order_json = json.dumps(query_order)
+
     model_lines = [
         "model Model",
         "\tculture: en-US",
@@ -1687,10 +1797,12 @@ def generate_pbip_project(
         "\t\tlegacyRedirects",
         "\t\treturnErrorValuesAsNull",
         "",
-        f'\tannotation PBI_QueryOrder = ["DataFolderPath", "{safe_table}"]',
+        f"\tannotation PBI_QueryOrder = {query_order_json}",
         "",
         f"ref table {_tmdl_quote(safe_table)}",
     ]
+    for dinfo in dim_tables_info:
+        model_lines.append(f"ref table {_tmdl_quote(dinfo['name'])}")
     if has_date:
         model_lines.append("ref table DimDate")
     model_lines.append("ref cultureInfo en-US")
@@ -1712,19 +1824,48 @@ def generate_pbip_project(
         encoding="utf-8",
     )
 
+    rel_blocks: list[str] = []
+    relationships_created: list[str] = []
+
+    for dinfo in dim_tables_info:
+        key_col = dinfo["join_pair"][1] if dinfo["join_pair"] else None
+        (sm_tables / f"{dinfo['name']}.tmdl").write_text(
+            _render_dim_table_tmdl(
+                table_name=dinfo["name"],
+                df=dinfo["df"],
+                csv_abs_path=dinfo["csv_path"],
+                date_cols=dinfo["date_cols"],
+                key_col=key_col,
+            ),
+            encoding="utf-8",
+        )
+        if dinfo["join_pair"]:
+            f_col, d_col = dinfo["join_pair"]
+            rel_blocks.append(
+                "\n".join([
+                    f"relationship {_new_guid()}",
+                    f"\tfromColumn: {_tmdl_quote(safe_table)}.{_tmdl_quote(f_col)}",
+                    f"\ttoColumn: {_tmdl_quote(dinfo['name'])}.{_tmdl_quote(d_col)}",
+                    "\tcrossFilteringBehavior: oneDirection",
+                ])
+            )
+            relationships_created.append(f"{safe_table}.{f_col} -> {dinfo['name']}.{d_col}")
+
     if has_date:
         date_col = roles["primary_date"]
         (sm_tables / "DimDate.tmdl").write_text(_render_dim_date_tmdl(safe_table, date_col), encoding="utf-8")
-        (sm_def / "relationships.tmdl").write_text(
+        rel_blocks.append(
             "\n".join([
                 f"relationship {_new_guid()}",
                 f"\tfromColumn: {_tmdl_quote(safe_table)}.{_tmdl_quote(date_col)}",
                 "\ttoColumn: DimDate.Date",
                 "\tcrossFilteringBehavior: oneDirection",
-                "",
-            ]),
-            encoding="utf-8",
+            ])
         )
+        relationships_created.append(f"{safe_table}.{date_col} -> DimDate.Date")
+
+    if rel_blocks:
+        (sm_def / "relationships.tmdl").write_text("\n\n".join(rel_blocks) + "\n", encoding="utf-8")
 
     # 3. Report (.Report/)
     rep_dir = out_root / f"{safe_project}.Report"
@@ -1776,6 +1917,8 @@ def generate_pbip_project(
         encoding="utf-8",
     )
 
+    all_tables = [safe_table] + [d["name"] for d in dim_tables_info] + (["DimDate"] if has_date else [])
+
     return {
         "status": "success",
         "format": fmt,
@@ -1787,7 +1930,8 @@ def generate_pbip_project(
         "report_dir": str(rep_dir.resolve()),
         "guide_file": str(guide_path.resolve()),
         "wallpapers": wallpapers,
-        "tables": [safe_table, "DimDate"] if has_date else [safe_table],
+        "tables": all_tables,
+        "relationships": relationships_created,
         "measures": [m["name"] for m in measures],
         "pages": pages_created,
         "visuals": visuals_created,
@@ -1796,13 +1940,14 @@ def generate_pbip_project(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Generate a SaaS-grade Power BI Desktop Project (.pbip) from a cleaned CSV."
+        description="Generate a SaaS-grade Power BI Desktop Project (.pbip) from a cleaned CSV or Star Schema folder."
     )
-    parser.add_argument("--csv", required=True, help="Path to the cleaned CSV dataset")
+    parser.add_argument("--csv", required=True, help="Path to the main fact CSV dataset")
     parser.add_argument("--output", default="analysis/powerbi", help="Output folder for the .pbip project")
     parser.add_argument("--name", default="Executive_Dashboard", help="Power BI project display name")
     parser.add_argument("--table", default="FactData", help="Fact table name inside the semantic model")
     parser.add_argument("--spec", default="", help="Optional dashboard_spec.json blueprint for custom storytelling")
+    parser.add_argument("--star-schema-dir", default="", help="Optional folder containing dim_*.csv tables to auto-load and relate (1-to-Many)")
     parser.add_argument("--company", default="", help="Company or brand name for the sidebar & header")
     parser.add_argument("--title", default="", help="Custom dashboard header title")
     parser.add_argument("--subtitle", default="Commercial Performance, Category Mix & Trend Intelligence", help="Header subtitle")
@@ -1830,6 +1975,7 @@ def main() -> None:
         header_color=args.header_color,
         accent_color=args.accent_color,
         spec_path=args.spec,
+        star_schema_dir=args.star_schema_dir,
         data_folder=args.data_folder,
         use_local_path=args.use_local_path,
         report_format=args.report_format,

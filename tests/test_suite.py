@@ -279,6 +279,7 @@ class TestReportAuditorAndPiiScanner:
         from pbip_builder import generate_pbip_project  # noqa: E402
 
         (tmp_path / "DEV_WALKTHROUGH.md").write_text("Private study notes\n", encoding="utf-8")
+        (tmp_path / "render_dashboard_previews.py").write_text("# fake mockup\n", encoding="utf-8")
         readme = tmp_path / "README.md"
         readme.write_text(
             "# Project\nSee DEV_WALKTHROUGH.md\n## Suggested GitHub Repository Topics\n",
@@ -293,6 +294,7 @@ class TestReportAuditorAndPiiScanner:
         assert "DEV_WALKTHROUGH.md" in flags_joined
         assert "Suggested GitHub Repository Topics" in flags_joined
         assert "zero dashboard preview screenshots" in flags_joined
+        assert "render_dashboard_previews.py" in flags_joined
 
 
 class TestPowerBiPbipGenerator:
@@ -506,6 +508,51 @@ class TestPowerBiPbipGenerator:
         p2_types = {json.loads(vc["config"])["singleVisual"]["visualType"] for vc in report_json["sections"][1]["visualContainers"]}
         assert "lineClusteredColumnComboChart" in p1_types
         assert {"scatterChart", "treemap", "clusteredColumnChart", "pivotTable"} <= p2_types
+
+    def test_multi_table_star_schema_pbip_and_relationships(self, tmp_path: Path) -> None:
+        from pbip_builder import generate_pbip_project  # noqa: E402
+
+        wh = tmp_path / "warehouse"
+        wh.mkdir()
+        fact_csv = wh / "fact_billing.csv"
+        pd.DataFrame(
+            {
+                "customer_id": ["C1", "C2", "C1"],
+                "plan_id": ["P1", "P2", "P1"],
+                "order_date": ["2026-01-10", "2026-02-15", "2026-03-20"],
+                "net_revenue": [100.0, 250.0, 120.0],
+            }
+        ).to_csv(fact_csv, index=False)
+        pd.DataFrame({"customer_id": ["C1", "C2"], "region": ["Dhaka", "Sylhet"]}).to_csv(
+            wh / "dim_customers.csv", index=False
+        )
+        pd.DataFrame({"plan_id": ["P1", "P2"], "contract_type": ["Monthly", "Annual"]}).to_csv(
+            wh / "dim_subscriptions.csv", index=False
+        )
+
+        out_dir = tmp_path / "star_pbi"
+        res = generate_pbip_project(
+            csv_path=str(fact_csv),
+            output_dir=str(out_dir),
+            project_name="Star_BI",
+            table_name="FactBilling",
+            star_schema_dir=str(wh),
+        )
+        assert res["status"] == "success"
+        assert set(res["tables"]) == {"FactBilling", "DimCustomers", "DimSubscriptions", "DimDate"}
+        assert "FactBilling.customer_id -> DimCustomers.customer_id" in res["relationships"]
+        assert "FactBilling.plan_id -> DimSubscriptions.plan_id" in res["relationships"]
+
+        sm = out_dir / "Star_BI.SemanticModel" / "definition"
+        assert (sm / "tables" / "DimCustomers.tmdl").exists()
+        assert (sm / "tables" / "DimSubscriptions.tmdl").exists()
+        rels = (sm / "relationships.tmdl").read_text(encoding="utf-8")
+        assert "toColumn: DimCustomers.customer_id" in rels
+        assert "toColumn: DimSubscriptions.plan_id" in rels
+        assert "toColumn: DimDate.Date" in rels
+        model_tmdl = (sm / "model.tmdl").read_text(encoding="utf-8")
+        assert "ref table DimCustomers" in model_tmdl
+        assert "ref table DimSubscriptions" in model_tmdl
 
     def test_optional_pbir_format_flag_works(self, tmp_path: Path) -> None:
         from pbip_builder import generate_pbip_project  # noqa: E402

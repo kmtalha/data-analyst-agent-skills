@@ -186,6 +186,10 @@ def audit_artifacts(
                 public_hygiene_flags.append(
                     "DEV_WALKTHROUGH.md found in public repository root (move private study notes to gitignored ./analysis/)."
                 )
+            for fake_script in sorted(rm_path.parent.rglob("*dashboard_preview*.py")):
+                public_hygiene_flags.append(
+                    f"Fake Python dashboard preview script detected ({fake_script.name}); capture real Power BI Desktop screenshots instead."
+                )
 
     if charts_dir:
         cdir = Path(charts_dir)

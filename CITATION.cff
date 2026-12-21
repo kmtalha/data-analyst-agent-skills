@@ -3,7 +3,7 @@ message: "If you use this software, please cite it as below."
 title: "Data Analyst Agent Skills: Multi-Agent Skills Suite & Local MCP Server"
 authors:
   - alias: "kmtalha"
-version: 1.1.0
+version: 1.2.0
 date-released: 2026-12-21
 repository-code: "https://github.com/kmtalha/data-analyst-agent-skills"
 license: MIT
